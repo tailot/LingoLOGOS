@@ -1388,7 +1388,7 @@ One tab of the shell window per module:
 4. **Dataset manager** (`views/dataset.py`, `model/dataset.py`): paged `QTableView` over `.json`, `.jsonl` and `.txt` payloads.
 5. **SystemVerilog analyzer** (`views/sv.py`, `model/svdoc.py`): symbols, mesh masks, tasks, verdict lines, and the Verilator hand off.
 
-The layers are strict. `model/` is Qt free and holds every parser. `workers/` is the only place that drives threads. `views/` holds the widgets. `paths.py` scans the workspace and assigns each file the role of its location.
+The layers are strict. `model/` is Qt free and holds every parser. `workers/` is the only place that drives threads. `views/` holds the widgets. `paths.py` scans the workspace and assigns each file the role of its location. The scan is bounded: the walk stops at the depth limit of each role instead of enumerating whole subtrees, it never enters environments and caches (`.venv*`, `site-packages`, `__pycache__`, `.git`), and it never walks a link to a directory nor lists one as an artifact, so a workspace holding a published dataset with a hundred thousand witness files stays rescannable in the background worker.
 
 ### 16.2 Closed package rule
 

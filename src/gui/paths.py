@@ -14,6 +14,7 @@ workspace profile, so this module spells no host project identifier.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,6 +36,11 @@ LAYOUT_SUFFIXES = (".gds", ".lef", ".def")
 FORMAL_SUFFIXES = (".smt2", ".smt", ".sdc")
 GRAMMAR_SUFFIXES = (".gf",)
 SCRIPT_SUFFIXES = (".py",)
+
+# Directory names the artifact walk never enters: environments, caches and the git
+# store hold material the workbench has no role for, and reading them is pure cost.
+SKIP_DIR_NAMES = ("site-packages", "__pycache__", ".git")
+SKIP_DIR_PREFIXES = (".venv",)
 
 
 def discover_workspace(start: Optional[Path] = None) -> Path:
@@ -252,28 +258,42 @@ class Workspace:
     def _collect(
         self, directory: Path, suffixes: Iterable[str], role: str, depth: int
     ) -> List[Artifact]:
-        """Collect files below ``directory`` up to ``depth`` levels, skipping venvs."""
+        """Collect files below ``directory`` up to ``depth`` levels, skipping venvs.
+
+        The walk stops at the depth limit instead of reading the whole tree and discarding
+        the tail: a workspace holding a published dataset with a hundred thousand witness
+        files below its third level stays rescannable in the background worker.
+        """
         if not directory.is_dir():
             return []
         wanted = tuple(s.lower() for s in suffixes)
         out: List[Artifact] = []
-        for path in directory.rglob("*"):
-            if not path.is_file():
-                continue
-            if path.suffix.lower() not in wanted:
-                continue
-            relative_parts = path.relative_to(directory).parts
-            if len(relative_parts) > depth:
-                continue
-            if any(
-                part.startswith(".venv") or part in ("site-packages", "__pycache__", ".git")
-                for part in relative_parts
-            ):
-                continue
+        pending = [(directory, 0)]
+        while pending:
+            current, level = pending.pop()
             try:
-                out.append(_artifact(path, role))
+                entries = list(os.scandir(current))
             except OSError:
                 continue
+            for entry in entries:
+                try:
+                    if entry.is_dir(follow_symlinks=True):
+                        # A directory at the limit holds only files past it, so it is not read.
+                        # A symlink to a directory is never walked and never an artifact: the
+                        # walk stays finite even when the workspace links a folder into itself.
+                        if (
+                            not entry.is_symlink()
+                            and level + 1 < depth
+                            and entry.name not in SKIP_DIR_NAMES
+                            and not entry.name.startswith(SKIP_DIR_PREFIXES)
+                        ):
+                            pending.append((Path(entry.path), level + 1))
+                        continue
+                    if level + 1 > depth or Path(entry.name).suffix.lower() not in wanted:
+                        continue
+                    out.append(_artifact(Path(entry.path), role))
+                except OSError:
+                    continue
         return out
 
     def of_role(self, role: str) -> List[Artifact]:

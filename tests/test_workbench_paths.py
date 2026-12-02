@@ -21,6 +21,7 @@ from gui.paths import (
     HDL_SUFFIXES,
     LAYOUT_SUFFIXES,
     TOPOLOGY_SUFFIXES,
+    Workspace,
     discover_workspace,
     open_workspace,
 )
@@ -146,6 +147,42 @@ def test_suffix_families_are_the_routers_of_a_dropped_file():
     assert set(LAYOUT_SUFFIXES) == {".gds", ".lef", ".def"}
     assert set(FORMAL_SUFFIXES) == {".smt2", ".smt", ".sdc"}
     assert GRAMMAR_SUFFIXES == (".gf",)
+
+
+def test_collect_stops_at_the_depth_limit_and_prunes_caches(tmp_path):
+    """The walk is bounded: past the limit nothing is read, and caches are never entered."""
+    root = tmp_path / "ws"
+    (root / "a" / "b" / "c").mkdir(parents=True)
+    (root / "a" / "one.json").write_text("{}", encoding="utf-8")
+    (root / "a" / "b" / "two.json").write_text("{}", encoding="utf-8")
+    (root / "a" / "b" / "c" / "three.json").write_text("{}", encoding="utf-8")
+    (root / ".git").mkdir()
+    (root / ".git" / "hook.json").write_text("{}", encoding="utf-8")
+    (root / "pkg" / ".venv-train").mkdir(parents=True)
+    (root / "pkg" / ".venv-train" / "lib.json").write_text("{}", encoding="utf-8")
+    (root / "pkg" / "site-packages").mkdir()
+    (root / "pkg" / "site-packages" / "dep.json").write_text("{}", encoding="utf-8")
+    workspace = Workspace(root)
+    shallow = {item.path.name for item in workspace._collect(root, (".json",), "dataset", depth=2)}
+    assert shallow == {"one.json"}
+    deeper = {item.path.name for item in workspace._collect(root, (".json",), "dataset", depth=3)}
+    assert deeper == {"one.json", "two.json"}
+
+
+def test_collect_never_walks_or_lists_a_symlinked_directory(tmp_path):
+    """A link to a directory is neither an artifact nor a subtree: the walk stays finite."""
+    scan_root = tmp_path / "ws"
+    scan_root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "inside.json").write_text("{}", encoding="utf-8")
+    try:
+        os.symlink(outside, scan_root / "alias.json", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("this host does not allow unprivileged directory symlinks")
+    workspace = Workspace(scan_root)
+    names = {item.path.name for item in workspace._collect(scan_root, (".json",), "dataset", depth=3)}
+    assert names == set()
 
 
 def entry_point():
