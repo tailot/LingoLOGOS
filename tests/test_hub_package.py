@@ -34,7 +34,6 @@ from neuro_symbolic.model import (  # noqa: E402
     ModelConfig,
     ModelError,
     apply_initialization,
-    load_model,
     load_model_safetensors,
     read_model_safetensors_header,
     save_model,

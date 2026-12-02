@@ -14,7 +14,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Iterable, List, Optional, Set
+from typing import Iterable, List, Optional
 import numpy as np
 
 NATIVE_SOURCE_NAME = "masker.cpp"

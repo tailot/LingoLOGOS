@@ -6,7 +6,7 @@ a pooled cluster of dedicated Z3 SMT solver instances.
 Adheres to English-only, ASCII-only rules and avoids apostrophes.
 """
 
-from typing import List, Dict, Any, Optional
+from typing import List, Dict
 import concurrent.futures
 from dataclasses import dataclass
 

@@ -1428,7 +1428,6 @@ def _switching_activity() -> Dict[str, float]:
 def test_datasheet_numbers_are_measured_values_not_claims() -> None:
     """Every number the datasheet attributes to a measurement has to be reproducible."""
     datasheet = read_text(DATASHEET)
-    config = chip_config()
     public, debug, _ = split_ports(read_text(TOP_RTL))
     rows = parse_golden_vectors()
     values = parse_key_values(SELFTEST_MEM)

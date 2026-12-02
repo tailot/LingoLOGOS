@@ -1,7 +1,6 @@
 """The query mode needs no node folder: the grammar source carries everything it reads."""
 
 import json
-from pathlib import Path
 
 from tests.test_lllayer_text_routing import BASE_ENVELOPE, REPO_ROOT, run_lllayer
 

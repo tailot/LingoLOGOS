@@ -48,7 +48,6 @@ from PyQt6.QtWidgets import (
     QGraphicsScene,
     QGraphicsView,
     QGraphicsTextItem,
-    QHBoxLayout,
     QHeaderView,
     QInputDialog,
     QLabel,

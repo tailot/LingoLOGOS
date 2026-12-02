@@ -9,7 +9,7 @@ from random weights and measures how much of the gold grammar induction really r
 
 import random
 from itertools import permutations, product
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, List, Set, Tuple
 
 from .grammar import PCFGrammar, ProductionRule, Symbol
 

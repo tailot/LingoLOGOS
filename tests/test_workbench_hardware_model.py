@@ -16,7 +16,6 @@ import pytest
 from gui.model.hardware import (
     ArtifactIndex,
     BoardDescriptor,
-    board_from_topology_json,
     find_instances,
     load_board,
     owner_channel_width,
@@ -77,17 +76,17 @@ def board_text(count, max_nodes=8):
             index += 1
     for position, name in enumerate(names):
         mask = ((1 << max_nodes) - 1) ^ (1 << position)
-        lines.append(f"  lingologos_topology_switch #(")
-        lines.append(f"    .NODE_ID_WIDTH(NODE_ID_WIDTH)")
+        lines.append("  lingologos_topology_switch #(")
+        lines.append("    .NODE_ID_WIDTH(NODE_ID_WIDTH)")
         lines.append(f"  ) u_switch_{name} (")
         lines.append(f"    .node_id(4'd{position}),")
         lines.append(f"    .total_nodes(4'd{count}),")
         lines.append(f"    .routing_mask(8'b{mask:08b}),")
-        lines.append(f"    .standalone(1'b0)")
-        lines.append(f"  );")
+        lines.append("    .standalone(1'b0)")
+        lines.append("  );")
         lines.append(f"  lingologos_core u_chip_{name} (")
-        lines.append(f"    .clk(clk)")
-        lines.append(f"  );")
+        lines.append("    .clk(clk)")
+        lines.append("  );")
     lines.append(f"  assign {names[0]}_link_tx_data [7] = 8'd0;")
     lines.append("endmodule")
     return "\n".join(lines) + "\n"

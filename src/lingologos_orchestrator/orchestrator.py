@@ -17,18 +17,15 @@ from typing import Dict, Any, List, Optional, Tuple
 
 from .schema import (
     TopologyConfig,
-    InstanceConfig,
     Envelope,
     VolatileState,
     SMTConstraints,
     Payload,
     FederatedTopologyConfig,
-    OrchestratorError,
     StaticValidationError,
     RoutingError,
-    SchemaValidationError,
 )
-from .verifier import Z3Verifier, SMTVerificationResult
+from .verifier import Z3Verifier
 from .node_runner import NodeProcessRunner, HttpNodeRunner
 from .topology_ctrl import TopologyCtrlRegister
 from .resolver import NodeResolver

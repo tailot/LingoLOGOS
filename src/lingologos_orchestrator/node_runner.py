@@ -10,10 +10,10 @@ import json
 import shutil
 import subprocess
 from pathlib import Path
-from typing import Dict, Any, Optional, List
+from typing import Dict, Optional, List
 import httpx
 
-from .schema import Envelope, OrchestratorError, SchemaValidationError
+from .schema import Envelope, OrchestratorError
 
 
 class ProcessExecutionError(OrchestratorError):

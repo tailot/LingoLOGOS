@@ -20,17 +20,14 @@ from pathlib import Path
 
 from lingologos_orchestrator.schema import (
     TopologyConfig,
-    InstanceConfig,
-    RoutingRule,
     Envelope,
     VolatileState,
     Payload,
     SMTConstraints,
     SchemaValidationError,
     StaticValidationError,
-    RoutingError,
 )
-from lingologos_orchestrator.verifier import Z3Verifier, SMTVerificationResult
+from lingologos_orchestrator.verifier import Z3Verifier
 from lingologos_orchestrator.node_runner import NodeProcessRunner
 from lingologos_orchestrator.orchestrator import MultiInstanceOrchestrator
 
@@ -323,7 +320,7 @@ def test_routing_matrix_enforcement(tmp_path):
         (nd / "seed_payload.json").write_text(json.dumps(seed), encoding="utf-8")
 
     # If node_x produces an envelope addressed to unauthorized node_z, orchestrator must raise RoutingError
-    orch = MultiInstanceOrchestrator(config=cfg, datasets_dir=datasets_dir, workspace_dir=tmp_path)
+    MultiInstanceOrchestrator(config=cfg, datasets_dir=datasets_dir, workspace_dir=tmp_path)
     assert not cfg.is_route_allowed("node_x", "node_z")
     assert cfg.is_route_allowed("node_x", "node_y")
 

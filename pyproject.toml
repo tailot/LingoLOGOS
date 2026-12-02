@@ -42,3 +42,23 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+# Deliberately minimal gate: syntax errors, real logic errors and unused imports.
+# Style families are intentionally not enforced yet; widen this list gradually.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# Aggregator packages re-export names on purpose; the imports look unused here.
+"__init__.py" = ["F401"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+# Not enforced in CI yet: the tree predates typing and reports a large backlog.
+# Run "mypy src" locally and fix per module; wire the job into CI when the
+# error count reaches zero for the module list below.
+

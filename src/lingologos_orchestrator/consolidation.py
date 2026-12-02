@@ -16,8 +16,6 @@ from .schema import (
     InstanceConfig,
     RoutingRule,
     FederatedTopologyConfig,
-    FederatedNodeConfig,
-    FederatedRoutingRule,
 )
 
 

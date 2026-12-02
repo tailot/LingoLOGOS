@@ -9,11 +9,10 @@ Adheres to English-only, ASCII-only rules and avoids apostrophes.
 """
 
 from typing import Dict, List, Callable, Any, Optional
-import queue
 import threading
 import uuid
 
-from .schema import Envelope, OrchestratorError
+from .schema import Envelope
 
 
 class EventBus:

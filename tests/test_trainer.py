@@ -1,4 +1,3 @@
-import pytest
 import torch
 from neuro_symbolic.parser import DifferentiableCYKParser
 from neuro_symbolic.trainer import DyckDataset, GrammarTrainer

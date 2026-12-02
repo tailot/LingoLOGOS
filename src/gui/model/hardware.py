@@ -204,7 +204,7 @@ class BoardDescriptor:
 
     def channel_pairs(self) -> List[Tuple[BoardLink, BoardLink]]:
         """Group the two directional halves of every physical channel together."""
-        forward = {(l.source_index, l.target_index): l for l in self.links}
+        forward = {(link.source_index, link.target_index): link for link in self.links}
         pairs: List[Tuple[BoardLink, BoardLink]] = []
         seen: set = set()
         for link in self.links:

@@ -12,12 +12,10 @@ Covers:
 
 import json
 import re
-import pytest
 from pathlib import Path
 
 from lingologos_orchestrator.topology_ctrl import TopologyCtrlRegister
 from lingologos_orchestrator.lllayer import discover_board_topology
-from lingologos_orchestrator.schema import TopologyConfig, Envelope, VolatileState, Payload, SMTConstraints
 from lingologos_orchestrator.orchestrator import MultiInstanceOrchestrator
 
 

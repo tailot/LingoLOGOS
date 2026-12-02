@@ -339,7 +339,6 @@ def _dtype_of(value: Any) -> Tuple[str, int]:
     if isinstance(value, str):
         return "text", 1
     if isinstance(value, list):
-        inner = {_dtype_of(item)[0] for item in value} or {"scalar"}
         return f"vector[{len(value)}]", len(value) or 1
     if isinstance(value, dict):
         return "record", len(value)

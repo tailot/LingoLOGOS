@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import List, Dict, Any, Optional, Set, Tuple
 import z3
 
-from .schema import SMTConstraints, SMTVerificationError
+from .schema import SMTConstraints
 
 
 @dataclass

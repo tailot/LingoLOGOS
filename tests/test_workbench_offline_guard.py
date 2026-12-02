@@ -7,7 +7,6 @@ exception of the guard list in ``gui/app.py`` that proves the rule at start up.
 """
 
 import os
-import re
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

@@ -25,7 +25,7 @@ from gui.model.stream import (
 
 from gui.model.profile import PROFILE_FILE, load_profile
 
-from .runner import CommandWorker, ToolPlan, classify_line, python_path_for, verdict_of_line
+from .runner import CommandWorker, ToolPlan, python_path_for, verdict_of_line
 
 
 class TranscriptReplayer(QObject):
