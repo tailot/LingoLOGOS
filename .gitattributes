@@ -1,5 +1,11 @@
 # Line ending policy.
 #
+# Global baseline: text files are normalized to LF in the index and checked out with
+# LF everywhere. On Windows hosts this removes the CRLF churn (and the "LF will be
+# replaced by CRLF" warnings) that otherwise follows every touch of a markdown or
+# Python file when core.autocrlf is enabled.
+* text=auto eol=lf
+
 # The ASIC tree is the sensitive case. asic_chip/rtl/generated/MANIFEST.json stores
 # sha256 digests taken over the bytes of the input artifacts, the generated RTL and the
 # memory images, and the ASIC test suite recomputes those digests from the working tree
