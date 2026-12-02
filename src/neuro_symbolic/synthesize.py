@@ -166,8 +166,8 @@ def main(argv: List[str] | None = None) -> int:
             print(
                 f"Epoch {epoch+1:02d} | tau {tau_now:.3f} | loss {stats['avg_loss']:.4f} | "
                 f"entropy {stats['avg_entropy']:.4f} | grad {stats['grad_norm']:.2f} | "
-                f"TEST nll/simb {holdout['mean_nll_per_symbol']:.4f} | "
-                f"PPL/simb {holdout['ppl_per_symbol']:.4f} | "
+                f"TEST nll/symbol {holdout['mean_nll_per_symbol']:.4f} | "
+                f"PPL/symbol {holdout['ppl_per_symbol']:.4f} | "
                 f"sparsity {holdout['rule_sparsity']:.4f} | "
                 f"mass error {holdout['max_lhs_mass_error']:.2e}"
             )
