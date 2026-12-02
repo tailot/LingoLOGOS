@@ -6,7 +6,32 @@ on:
   pull_request:
     branches: [ "**" ]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: python -m pip install --upgrade pip ruff
+
+      - name: Ruff check
+        run: ruff check src tests
+
   test:
     name: Test & Verify (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
@@ -27,6 +52,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: "pip"
+          cache-dependency-path: pyproject.toml
 
       - name: Install the native libraries Qt needs
         run: |
@@ -38,11 +64,12 @@ jobs:
             libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-xfixes0 \
             libxcb-xinerama0 libxcb-xkb1
 
-      - name: Install dependencies
+      - name: Install the project and every extra
+        # The CPU wheel index comes first so the runner never downloads the CUDA
+        # wheels of torch: the engine, the tests and the synthesis gate are CPU only.
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install -e .
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu -e ".[dev,gui,publish]"
 
       - name: Run test suite with pytest
         run: |
@@ -51,3 +78,8 @@ jobs:
       - name: Run end-to-end synthesis & formal verification
         run: |
           python src/neuro_symbolic/synthesize.py
+
+      - name: Verify the committed artifacts did not drift
+        # The versioned artifacts under artifacts/ must be exactly what the pinned
+        # synthesis run regenerates: any diff means committed outputs are stale.
+        run: git diff --exit-code artifacts/
