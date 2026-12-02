@@ -28,8 +28,32 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import torch
 
-from .masking import TokenStreamMask
+from .masking import AlgebraMaskError, TokenStreamMask
 from .model import EncoderDecoderModel
+
+# Public surface of this module: the names other modules of this package and the
+# test suite import from it. Listing it changes no import behavior.
+__all__ = [
+    "TrainingError",
+    "AlgebraExample",
+    "AllowedSetTable",
+    "Batch",
+    "GeneratedSequence",
+    "protocol_of",
+    "label_allowed_sets",
+    "reference_label_allowed_sets",
+    "encode_examples",
+    "make_batch",
+    "batch_of",
+    "masked_logits",
+    "score_batch",
+    "training_step",
+    "build_optimizer",
+    "cosine_schedule",
+    "learning_rates",
+    "generate_batch",
+    "aggregate",
+]
 
 
 class TrainingError(Exception):
@@ -454,29 +478,66 @@ def generate_batch(
     prefixes: List[List[int]] = [[token_mask.rule_start_id] for _ in encoded]
     probabilities: List[List[float]] = [[] for _ in encoded]
     alive = [True] * len(encoded)
+
+    # The decode plan lives on the device from the start: row ``row`` of ``plan``
+    # holds that row's protocol prefix and padding after it, one write appends the
+    # token chosen at each step, and the decoder input for the active rows is a
+    # single slice of this buffer instead of a rebuilt tensor per row per step.
+    plan = torch.full(
+        (len(encoded), int(max_steps) + 1), token_mask.pad_id, dtype=torch.long, device=device
+    )
+    plan[:, 0] = token_mask.rule_start_id
+    vocabulary_width = token_mask.tokenizer.vocabulary_size
     for _ in range(int(max_steps)):
         active = [row for row, flag in enumerate(alive) if flag]
         if not active:
             break
-        longest = max(len(prefixes[row]) for row in active)
-        decoder_input = torch.full(
-            (len(active), longest), token_mask.pad_id, dtype=torch.long, device=device
-        )
-        for slot, row in enumerate(active):
-            prefix = prefixes[row]
-            decoder_input[slot, : len(prefix)] = torch.tensor(prefix, dtype=torch.long, device=device)
         rows = torch.tensor(active, dtype=torch.long, device=device)
+        # Every active row has appended one token per elapsed step, so all active
+        # prefixes share this length and the last decoder position is the scored one.
+        longest = len(prefixes[active[0]])
+        decoder_input = plan[rows, :longest]
         logits = model.decode(decoder_input, memory[rows], input_mask[rows])
+
+        # The masked scores of every active row are stacked into one table: one
+        # admissibility mask matrix, one softmax, and for greedy decoding one
+        # argmax over the rows. The mask of a row is still the reference automaton
+        # walk over that row's prefix, so the scored table holds exactly the values
+        # the row-by-row mask_logits calls used to produce. No random number is
+        # consumed here; sampling below still draws with one multinomial call per
+        # active row in slot order, keeping the random stream identical.
+        width = int(logits.shape[-1])
+        if width < vocabulary_width:
+            raise ValueError(
+                "logits width " + str(width) + " is smaller than the vocabulary " + str(vocabulary_width)
+            )
+        keep_slots: List[int] = []
+        keep_ids: List[int] = []
         for slot, row in enumerate(active):
-            position = len(prefixes[row]) - 1
-            scored = token_mask.mask_logits(logits[slot, position], prefixes[row])
-            distribution = torch.softmax(scored, dim=-1)
+            allowed = token_mask.allowed_next_ids(prefixes[row])
+            if not allowed:
+                raise AlgebraMaskError("no legal continuation for this prefix")
+            keep_slots.extend([slot] * len(allowed))
+            keep_ids.extend(sorted(allowed))
+        keep = torch.zeros((len(active), width), dtype=torch.bool, device=device)
+        keep[
+            torch.tensor(keep_slots, dtype=torch.long),
+            torch.tensor(keep_ids, dtype=torch.long),
+        ] = True
+        scored = logits[:, -1, :]
+        scored.masked_fill_(~keep, float("-inf"))
+        distribution = torch.softmax(scored, dim=-1)
+        chosen_all = None
+        if mode != "sample":
+            chosen_all = scored.argmax(dim=-1)
+        for slot, row in enumerate(active):
             if mode == "sample":
-                chosen = int(torch.multinomial(distribution, 1).item())
+                chosen = int(torch.multinomial(distribution[slot], 1).item())
             else:
-                chosen = int(torch.argmax(scored).item())
-            probabilities[row].append(float(distribution[chosen]))
+                chosen = int(chosen_all[slot].item())
+            probabilities[row].append(float(distribution[slot, chosen]))
             prefixes[row].append(chosen)
+            plan[row, len(prefixes[row]) - 1] = chosen
             if chosen == token_mask.eos_id:
                 alive[row] = False
             elif chosen == token_mask.pad_id:

@@ -3,6 +3,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 from typing import Tuple, Optional, Dict, Any, List
 
+# Public surface of this module: the names other modules of this package and the
+# test suite import from it. Listing it changes no import behavior.
+__all__ = ["DifferentiableCYKParser", "UNPARSABLE_FLOOR"]
+
 # Sentinel log-probability of an impossible span inside the CYK chart. A finite value keeps
 # logsumexp stable and lets the chart stay a plain dense tensor; UNPARSABLE_FLOOR is the
 # cutoff that separates a real log-likelihood from that sentinel (see GrammarTrainer.evaluate).
@@ -186,10 +190,81 @@ class DifferentiableCYKParser(nn.Module):
         # [NT, Batch, Seq_Len], the chart slice wants [Batch, Seq_Len, NT].
         chart[:, 0, :, :] = log_terms[:, x].permute(1, 2, 0)
 
-        # View of the rule table broadcast over the batch, hoisted out of the CYK loops
-        log_rules_batch = log_rules.unsqueeze(0)
+        # 2. Recursive step: lengths from 2 up to seq_len.
+        # Two schedules compute the identical inside table. Without autograd the
+        # span axis is batched per (length, split offset): the pair table, the rule
+        # add and the reduction each run once per offset instead of once per span,
+        # and the chart entries stay bitwise identical to the span-by-span form
+        # (verified against golden chart snapshots). Under autograd the loops keep
+        # the span-by-span graph node for node, so the parameter gradients are not
+        # perturbed by the batching either; only view construction and the split
+        # collector are optimized there.
+        if torch.is_grad_enabled():
+            self._inside_span_loop(chart, log_rules.unsqueeze(0), seq_len)
+        else:
+            self._inside_batched_loop(chart, log_rules, batch_size, seq_len, device)
 
-        # 2. Recursive step: lengths from 2 up to seq_len
+        # Reads the log-probability of the whole sequence off the start symbol S (index 0)
+        root_log_prob = chart[:, seq_len - 1, 0, 0]
+        if return_chart:
+            return root_log_prob, chart
+        return root_log_prob
+
+    def _inside_batched_loop(
+        self,
+        chart: torch.Tensor,
+        log_rules: torch.Tensor,
+        batch_size: int,
+        seq_len: int,
+        device: torch.device,
+    ) -> None:
+        """No-autograd inside pass: one batched pass per (length, split offset)."""
+        rule_triples = log_rules.view(1, 1, self.num_nt, self.num_nt, self.num_nt)
+        pair_width = self.num_nt * self.num_nt
+        for length in range(2, seq_len + 1):
+            l_idx = length - 1
+            n_spans = seq_len - length + 1
+
+            # Collector over the split offsets d = k - i, in increasing order:
+            # the slot order of the final logsumexp matches the old split list.
+            split_logs = torch.empty(
+                (batch_size, n_spans, self.num_nt, l_idx),
+                device=device,
+                dtype=chart.dtype,
+            )
+            for d in range(l_idx):
+                # Inside left for every span:  [Batch, Span, 1, NT_B, 1]
+                left_inside = chart[:, d, :n_spans, :].unsqueeze(2).unsqueeze(4)
+                # Inside right for every span: [Batch, Span, 1, 1, NT_C]
+                right_inside = chart[:, l_idx - 1 - d, d + 1 : d + 1 + n_spans, :]
+                right_inside = right_inside.unsqueeze(2).unsqueeze(3)
+
+                # Pair plus rule table: [Batch, Span, NT_A, NT_B, NT_C]
+                pair_rules = (left_inside + right_inside) + rule_triples
+
+                # Reduce the flattened (NT_B, NT_C) plane per span: [Batch, Span, NT_A]
+                split_logs[:, :, :, d] = torch.logsumexp(
+                    pair_rules.reshape(batch_size, n_spans, self.num_nt, pair_width),
+                    dim=-1,
+                )
+
+            # LogSumExp over the split points k, in the same order as before
+            chart[:, l_idx, :n_spans, :] = torch.logsumexp(split_logs, dim=-1)
+
+    def _inside_span_loop(
+        self,
+        chart: torch.Tensor,
+        log_rules_batch: torch.Tensor,
+        seq_len: int,
+    ) -> None:
+        """
+        Autograd inside pass: the span-by-span computation graph, node for node,
+        exactly as the backward pass sees it, so the parameter gradients are not
+        perturbed by the optimization. Only the invariant lookups are hoisted: a
+        chart span view is built once and reused for every length that needs it
+        (views read the storage at operation time, so reuse cannot go stale).
+        """
+        span_views: Dict[Tuple[int, int], torch.Tensor] = {}
         for length in range(2, seq_len + 1):
             l_idx = length - 1
             for i in range(seq_len - length + 1):
@@ -201,10 +276,19 @@ class DifferentiableCYKParser(nn.Module):
                     left_len = k - i
                     right_len = j - (k + 1)
 
+                    left_view = span_views.get((left_len, i))
+                    if left_view is None:
+                        left_view = chart[:, left_len, i, :]
+                        span_views[(left_len, i)] = left_view
+                    right_view = span_views.get((right_len, k + 1))
+                    if right_view is None:
+                        right_view = chart[:, right_len, k + 1, :]
+                        span_views[(right_len, k + 1)] = right_view
+
                     # Inside left: [Batch, NT_B] -> [Batch, NT_B, 1]
-                    left_inside = chart[:, left_len, i, :].unsqueeze(2)
+                    left_inside = left_view.unsqueeze(2)
                     # Inside right: [Batch, NT_C] -> [Batch, 1, NT_C]
-                    right_inside = chart[:, right_len, k + 1, :].unsqueeze(1)
+                    right_inside = right_view.unsqueeze(1)
 
                     # Combine Left and Right: [Batch, NT_B, NT_C]
                     pair_inside = left_inside + right_inside
@@ -221,12 +305,6 @@ class DifferentiableCYKParser(nn.Module):
                 chart[:, l_idx, i, :] = torch.logsumexp(
                     torch.stack(split_logs, dim=-1), dim=-1
                 )
-
-        # Reads the log-probability of the whole sequence off the start symbol S (index 0)
-        root_log_prob = chart[:, seq_len - 1, 0, 0]
-        if return_chart:
-            return root_log_prob, chart
-        return root_log_prob
 
     def parse_viterbi(
         self,

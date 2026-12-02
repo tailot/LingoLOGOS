@@ -21,6 +21,10 @@ src/neuro_symbolic/
 └── synthesize.py        # End-to-end synthesis, acceptance gates (G1-G4) and artifact export pipeline
 ```
 
+The modules whose names are imported elsewhere - `parser.py`, `training.py`, `model.py` and
+`reference.py` - declare an explicit `__all__` listing exactly the public surface, so the package
+interface, the linters and the star imports agree on the contract.
+
 ### 1.1 `parser.py` - DifferentiableCYKParser
 - **Parameter Representations**:
   - `rule_logits` ($\mathbb{R}^{K \times K \times K}$): unnormalized log-odds for binary non-terminal productions $A \to B \ C$.
@@ -33,7 +37,7 @@ src/neuro_symbolic/
   `get_log_rules()` adds $\log \pi_A$ and `get_log_terms()` adds $\log(1-\pi_A)$; because the softmax blocks are normalized separately, the identity holds analytically for any temperature $\tau$ (verified numerically by `production_mass_per_lhs()`, error $\sim 10^{-7}$).
   > Historical defect: before this revision the two families were normalized independently, so each left-hand side carried mass $2$ and marginal string probabilities were systematically inflated (each derivation picked up a spurious factor $2^{\#\text{nodes}}$). `tests/test_parser.py` locks the invariant against regression.
 - **Logarithmic Soft Semiring**:
-  Probability multiplications are mapped to log-space additions, and summation over alternative derivation paths is computed via the numerically stable, differentiable `LogSumExp` operator. The chart is indexed by span length (`chart[b, L-1, i, A]` = inside score of $x_i \dots x_{i+L-1}$ under $A$).
+  Probability multiplications are mapped to log-space additions, and summation over alternative derivation paths is computed via the numerically stable, differentiable `LogSumExp` operator. The chart is indexed by span length (`chart[b, L-1, i, A]` = inside score of $x_i \dots x_{i+L-1}$ under $A$). The recursive step runs on two schedules that produce the same numbers. Under `torch.no_grad` spans are batched by (length, split offset), so the pair table, the rule addition and the `LogSumExp` run once per offset with the non-terminal axes flattened; under autograd spans accumulate one at a time, which keeps the computation graph node for node and leaves parameter gradients bit-for-bit unchanged, with cached chart span views reused across lengths. `tests/test_parser.py` locks the scores and charts against both schedules.
 - **Deterministic Viterbi CYK Parsing**:
   Instead of `logsumexp`, `parse_viterbi` tracks `argmax` choices across split points $k$ and non-terminal pairs $(B, C)$ to extract the optimal Abstract Syntax Tree (AST) in polynomial time $O(N^3 \cdot K^3)$. Used as constructive evidence (derivation trees) by the verifier and by the counterexample search.
 - **Entropy of the Production Mixture**:
@@ -295,7 +299,13 @@ arithmetic.
   by the active rows, and every emitted token is drawn from the admissible ids of that row's state, so
   an illegal continuation is unreachable rather than improbable. Greedy and temperature sampling are
   both seeded; `max_steps` is checked against the decoder position budget instead of silently
-  truncating.
+  truncating. The mechanical part of each step is batched: one keep matrix and `masked_fill` over the
+  active rows, one softmax and one argmax for the greedy branch, and a persistent device-side
+  decode-plan buffer that replaces the per-row rebuild of the decoder input; the lockstep invariant
+  (all active prefixes share a length) lets the scored row be the zero-cost `logits[:, -1, :]` view.
+  Sampling deliberately keeps one `torch.multinomial` call per row in active-slot order, because
+  batching the draws would change the random stream: seeded outputs are byte-for-byte identical to
+  the unbatched implementation.
 - **Tests**: `tests/test_training.py`, 19 checks, including a **non-vacuous** overfit: 12 sentence and
   stream pairs trained for 130 epochs (390 updates) reach loss below 0.05, exact-sequence accuracy 1.0,
   and greedy constrained decoding reproduces all 12 streams byte for byte. Legality of generated
@@ -922,7 +932,18 @@ federated node adds four fields to the topology entry: `transport`, `remote_sour
    invocation is bounded by `GIT_TIMEOUT_SECONDS` (120 seconds), and every transport failure -- a
    timeout, a non zero exit of `git`, or a missing `git` executable -- is re-raised as
    `OrchestratorError` with an English message naming the remote, instead of leaking a raw
-   `subprocess` traceback out of Phase 01.
+   `subprocess` traceback out of Phase 01. Transport safety is enforced before any git process is
+   started: a declared source is accepted only when it is a plain local filesystem path or a URL
+   whose scheme belongs to the allowlist `https://`, `ssh://`, `git://`, `file://`; the `name::`
+   transport prefixes of the `ext::` family, values beginning with `-` or `!`, the ambiguous scp
+   style `host:path` spelling, and any other scheme are refused outright with a `GitTransportError`
+   naming the rejected form, because git reads them as instructions rather than as the location of
+   a repository. The schema applies the same rule when the topology is parsed, so an unsafe value
+   never reaches the resolver. Synchronizing a source that names a network host is opt-in: the
+   shipped `topologies/federated_mesh.json` keeps its `https` source uncloned until the operator
+   passes `--allow-remote` or sets the boolean `allow_remote_clones` key of the federation file to
+   true, and a refused node reports the URL together with the switch it needs. Local paths and
+   `file://` URLs are unaffected and stay available by default.
 3. **HTTP Transport (`http`)**: the node is executed by `HttpNodeRunner`, which POSTs the input
    envelope to `endpoint_url` and parses the envelope of the response. When `auth_method` is
    `bearer_token` the request carries `Authorization: Bearer <token>`, and the token is read at

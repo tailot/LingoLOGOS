@@ -25,6 +25,27 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+# Public surface of this module: the names other modules of this package, the other
+# packages of this repository and the test suite import from it. Listing it changes
+# no import behavior.
+__all__ = [
+    "FORMAT_NAME",
+    "INIT_STDDEV",
+    "ModelError",
+    "ModelConfig",
+    "EncoderDecoderModel",
+    "additive_padding_mask",
+    "causal_mask",
+    "apply_initialization",
+    "initialization_report",
+    "save_model",
+    "load_model",
+    "load_model_metadata",
+    "save_model_safetensors",
+    "load_model_safetensors",
+    "read_model_safetensors_header",
+]
+
 FORMAT_NAME = "lingologos-transformer-1"
 INIT_STDDEV = 0.02
 

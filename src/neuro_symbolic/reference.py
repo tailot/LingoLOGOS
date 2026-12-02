@@ -13,6 +13,19 @@ from typing import Dict, List, Set, Tuple
 
 from .grammar import PCFGrammar, ProductionRule, Symbol
 
+# Public surface of this module: the names other modules of this package and the
+# test suite import from it. Listing it changes no import behavior.
+__all__ = [
+    "GOLD_NON_TERMINALS",
+    "GOLD_RULE_TRIPLES",
+    "GOLD_START",
+    "gold_dyck2_grammar",
+    "apply_gold_prior",
+    "generate_negative_controls",
+    "is_not_in_dyck",
+    "gold_rule_f1",
+]
+
 # Canonical order of the gold non-terminals (index 0 = start symbol S)
 GOLD_NON_TERMINALS = ["S", "OPN_R", "CLS_R", "OPN_S", "CLS_S"]
 GOLD_TERMINALS = ["(", ")", "[", "]"]
