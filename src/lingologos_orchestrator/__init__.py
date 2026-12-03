@@ -22,6 +22,7 @@ from .schema import (
     RoutingError,
     StaticValidationError,
     SMTVerificationError,
+    GitTransportError,
 )
 from .topology_ctrl import TopologyCtrlRegister
 from .verifier import Z3Verifier, SMTVerificationResult
@@ -59,6 +60,7 @@ __all__ = [
     "RoutingError",
     "StaticValidationError",
     "SMTVerificationError",
+    "GitTransportError",
     "Z3Verifier",
     "SMTVerificationResult",
     "NodeProcessRunner",

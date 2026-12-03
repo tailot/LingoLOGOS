@@ -86,6 +86,7 @@ class MultiInstanceOrchestrator:
         datasets_dir: Path,
         runtime_state_dir: Optional[Path] = None,
         workspace_dir: Optional[Path] = None,
+        allow_remote_clones: bool = False,
     ):
         self.config = config
         self.datasets_dir = Path(datasets_dir).resolve()
@@ -95,6 +96,9 @@ class MultiInstanceOrchestrator:
             if runtime_state_dir
             else self.workspace_dir / "runtime_state"
         )
+        # Remote git cloning is opt-in: without the switch a declared network source is refused by
+        # the resolver, while local paths and file:// URLs keep working.
+        self.allow_remote_clones = bool(allow_remote_clones)
         self.verifier = Z3Verifier()
         self.runners: Dict[str, Any] = {}
         self.ontologies: Dict[str, str] = {}
@@ -104,7 +108,10 @@ class MultiInstanceOrchestrator:
         self.event_bus = EventBus()
         self.solver_pool = SMTSolverPool()
         self.federated_config: Optional[FederatedTopologyConfig] = None
-        self.resolver = NodeResolver(workspace_dir=self.workspace_dir)
+        self.resolver = NodeResolver(
+            workspace_dir=self.workspace_dir,
+            allow_remote_clones=self.allow_remote_clones,
+        )
         # Folder holding ontology.smt2, grammar.gf and seed_payload.json for each node id. It is
         # filled by Phase 01 from the transport resolver (git cache, local base directory) or from
         # the representative of a consolidated macro node, and Phase 02 reuses it for the process.
@@ -129,8 +136,14 @@ class MultiInstanceOrchestrator:
         datasets_dir: Path,
         runtime_state_dir: Optional[Path] = None,
         workspace_dir: Optional[Path] = None,
+        allow_remote_clones: bool = False,
     ) -> "MultiInstanceOrchestrator":
-        """Builds an orchestrator from a topology or federated JSON file."""
+        """Builds an orchestrator from a topology or federated JSON file.
+
+        allow_remote_clones enables the network git transport for this session. A federation file
+        may opt in on its own through its allow_remote_clones key: the switch of the caller and the
+        key of the file are combined, and both default to off.
+        """
         cfg_file = Path(config_path).resolve()
         if not cfg_file.is_file():
             raise FileNotFoundError(f"Topology configuration file not found: {cfg_file}")
@@ -146,6 +159,7 @@ class MultiInstanceOrchestrator:
                 datasets_dir=datasets_dir,
                 runtime_state_dir=runtime_state_dir,
                 workspace_dir=workspace_dir,
+                allow_remote_clones=bool(allow_remote_clones) or fed_config.allow_remote_clones,
             )
             orch.federated_config = fed_config
             return orch
@@ -156,6 +170,7 @@ class MultiInstanceOrchestrator:
             datasets_dir=datasets_dir,
             runtime_state_dir=runtime_state_dir,
             workspace_dir=workspace_dir,
+            allow_remote_clones=allow_remote_clones,
         )
 
     # -------------------------------------------------------------------------
@@ -193,7 +208,9 @@ class MultiInstanceOrchestrator:
             if fed_node:
                 # Universal transport resolution: a git source is synchronized into its local cache
                 # here and the specification paths declared in specs are honoured instead of the
-                # plain dataset convention.
+                # plain dataset convention. A git source naming a network host is synchronized only
+                # when this session opted in, otherwise the resolver refuses it with an explicit
+                # GitTransportError before any git process is started.
                 resolved = self.resolver.resolve(fed_node.to_dict())
                 node_dir = Path(resolved["node_dir"])
                 ontology_file = Path(resolved["ontology_path"])

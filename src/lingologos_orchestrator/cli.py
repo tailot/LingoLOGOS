@@ -52,6 +52,15 @@ def main() -> int:
         default=None,
         help="Consolidate topology into macro-nodes (triad or unified) before execution.",
     )
+    parser.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help=(
+            "Opt in to cloning the network git sources declared in the federation "
+            "(https://, ssh://, git://). Off by default; local paths and file:// URLs work "
+            "without this switch."
+        ),
+    )
 
     args = parser.parse_args()
 
@@ -66,6 +75,7 @@ def main() -> int:
             datasets_dir=datasets_dir,
             runtime_state_dir=runtime_state_dir,
             workspace_dir=workspace_dir,
+            allow_remote_clones=args.allow_remote,
         )
 
         if args.consolidate:

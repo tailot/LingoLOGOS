@@ -10,6 +10,8 @@ Tests:
   7. ModelConsolidator graph contraction to triad and unified models.
   8. Federated orchestrator execution and CLI --consolidate.
   9. Bearer token wiring of HTTP nodes and git clone performed by the orchestrator.
+  10. Transport safety of the git source: the scheme allowlist, the refused git option
+      shapes, and the opt-in switch that remote cloning needs.
 
 Adheres to English-only, ASCII-only rules and avoids apostrophes.
 """
@@ -31,6 +33,7 @@ from lingologos_orchestrator.schema import (
     SMTConstraints,
     SchemaValidationError,
     StaticValidationError,
+    GitTransportError,
 )
 from lingologos_orchestrator.resolver import resolve_node_transport, NodeResolver
 from lingologos_orchestrator.node_runner import HttpNodeRunner
@@ -89,6 +92,9 @@ def test_federated_mesh_schema():
     assert node_ids == ["agente_alfa", "agente_beta", "arbitro_logico"]
     assert {n.role for n in fed.nodes} == {"proponent", "opponent", "validator"}
     assert [n.transport for n in fed.nodes] == ["local", "git", "local"]
+    # The shipped federation declares an https git source, so remote cloning stays off in it:
+    # the operator enables it with the --allow-remote switch or the allow_remote_clones key.
+    assert fed.allow_remote_clones is False
     for node in fed.nodes:
         if node.transport != "git":
             specs_dir = pathlib.Path(node.local_cache_path)
@@ -120,11 +126,16 @@ def test_resolve_node_transport_http():
 
 @patch("subprocess.run")
 def test_resolve_node_transport_git(mock_subproc, tmp_path):
-    """Git transport clones repository if absent or pulls if present."""
+    """Git transport clones repository if absent or pulls if present, with the opt-in switch on.
+
+    The opt-in is required because an https source names a network host: without the switch the
+    resolver refuses it, which the transport safety section of this file locks separately.
+    """
     cache_dir = tmp_path / "cache" / "test_repo"
     conf = {
         "transport": "git",
-        "remote_source": "http://127.0.0.1:9418/repo.git",
+        "node_id": "test_git",
+        "remote_source": "https://127.0.0.1:9418/repo.git",
         "branch": "main",
         "local_cache_path": str(cache_dir),
     }
@@ -137,15 +148,15 @@ def test_resolve_node_transport_git(mock_subproc, tmp_path):
         assert call[1]["check"] is True
 
     # Case 1: absent cache path -> clone
-    res = resolve_node_transport(conf)
+    res = resolve_node_transport(conf, allow_remote_clones=True)
     assert res == cache_dir
     assert_git_invocation(
-        ["git", "clone", "--branch", "main", "--depth", "1", "http://127.0.0.1:9418/repo.git", str(cache_dir)]
+        ["git", "clone", "--branch", "main", "--depth", "1", "https://127.0.0.1:9418/repo.git", str(cache_dir)]
     )
 
     # Case 2: present cache path -> pull
     cache_dir.mkdir(parents=True)
-    res2 = resolve_node_transport(conf)
+    res2 = resolve_node_transport(conf, allow_remote_clones=True)
     assert res2 == cache_dir
     assert_git_invocation(["git", "-C", str(cache_dir), "pull", "origin", "main"])
 
@@ -365,14 +376,242 @@ def test_git_cache_path_is_anchored_on_workspace(mock_subproc, tmp_path):
         {
             "transport": "git",
             "node_id": "x",
-            "remote_source": "http://127.0.0.1:9418/r.git",
+            "remote_source": "https://127.0.0.1:9418/r.git",
             "local_cache_path": "cache/nodes/x",
         },
         workspace_dir=tmp_path,
+        allow_remote_clones=True,
     )
     assert res == (tmp_path / "cache" / "nodes" / "x").resolve()
     clone_cmd = mock_subproc.call_args[0][0]
     assert clone_cmd[-1] == str(tmp_path / "cache" / "nodes" / "x")
+
+
+# ---------------------------------------------------------------------------
+# 10. Transport safety of the git source
+#
+# The git transport hands its argument to a subprocess, and git reads three shapes of
+# argument as instructions rather than as the location of a repository: a "name::" transport
+# prefix such as ext::, a value starting with '-', and a value starting with '!'. The
+# resolver refuses all of them before any git process exists, and it clones a source naming a
+# network host only when the operator opted in, so a topology file cannot pull code by itself.
+# ---------------------------------------------------------------------------
+
+MESH_GIT_SOURCE = "https://github.com/tailot/LingoLOGOS.git"
+
+
+def _git_node_config(remote_source: str) -> dict:
+    """Builds a minimal git node configuration for transport safety checks."""
+    return {
+        "transport": "git",
+        "node_id": "n_guard",
+        "remote_source": remote_source,
+        "branch": "main",
+        "local_cache_path": "cache/n_guard",
+    }
+
+
+@pytest.mark.parametrize(
+    "remote_source",
+    [
+        "ext::sh -c touch pwned",
+        "ext::/usr/lib/git-core/git-remote-ext%20--evil",
+        "helper::https://127.0.0.1/r.git",
+        "::ext::sh -c touch pwned",
+    ],
+)
+@patch("subprocess.run")
+def test_resolve_node_transport_rejects_transport_prefix(mock_subproc, remote_source, tmp_path):
+    """An ext style or helper style transport prefix is refused and git is never invoked."""
+    with pytest.raises(GitTransportError, match="transport prefix"):
+        resolve_node_transport(_git_node_config(remote_source), workspace_dir=tmp_path)
+    mock_subproc.assert_not_called()
+    assert not (tmp_path / "cache").exists()
+
+
+@pytest.mark.parametrize("remote_source", ["--upload-pack=touch pwned", "-bmain"])
+@patch("subprocess.run")
+def test_resolve_node_transport_rejects_dash_prefixed_source(mock_subproc, remote_source, tmp_path):
+    """A git source starting with a dash is refused because git would read it as an option."""
+    with pytest.raises(GitTransportError, match="command line option"):
+        resolve_node_transport(_git_node_config(remote_source), workspace_dir=tmp_path)
+    mock_subproc.assert_not_called()
+    assert not (tmp_path / "cache").exists()
+
+
+@pytest.mark.parametrize("remote_source", ["http://127.0.0.1:9418/r.git", "ftp://127.0.0.1/r.git"])
+@patch("subprocess.run")
+def test_resolve_node_transport_rejects_scheme_outside_allowlist(mock_subproc, remote_source, tmp_path):
+    """Only the documented schemes are accepted, and the rejected one is named in the error."""
+    with pytest.raises(GitTransportError, match="allowlist") as exc:
+        resolve_node_transport(_git_node_config(remote_source), workspace_dir=tmp_path)
+    assert "not in the git source allowlist" in str(exc.value)
+    mock_subproc.assert_not_called()
+
+
+@patch("subprocess.run")
+def test_resolve_node_transport_rejects_scp_style_host_path(mock_subproc, tmp_path):
+    """The ambiguous scp spelling of a host remote is refused in favour of an explicit ssh URL."""
+    with pytest.raises(GitTransportError, match="ssh://"):
+        resolve_node_transport(_git_node_config("git@127.0.0.1:specs.git"), workspace_dir=tmp_path)
+    mock_subproc.assert_not_called()
+
+
+@patch("subprocess.run")
+def test_resolve_node_transport_refuses_network_source_without_opt_in(mock_subproc, tmp_path):
+    """A git source naming a host is not cloned by default, and the error names the switch."""
+    source = "https://git.example.invalid/specs.git"
+    with pytest.raises(GitTransportError) as exc:
+        resolve_node_transport(_git_node_config(source), workspace_dir=tmp_path)
+
+    message = str(exc.value)
+    assert source in message
+    assert "--allow-remote" in message
+    assert "allow_remote_clones" in message
+    mock_subproc.assert_not_called()
+    assert not (tmp_path / "cache").exists()
+
+
+@pytest.mark.parametrize(
+    "remote_source",
+    ["https://127.0.0.1:9418/r.git", "ssh://127.0.0.1/srv/git/r.git", "git://127.0.0.1/r.git"],
+)
+@patch("subprocess.run")
+def test_allowlisted_remote_schemes_clone_only_with_opt_in(mock_subproc, remote_source, tmp_path):
+    """The allowlisted host schemes reach git once the caller enables remote cloning."""
+    conf = _git_node_config(remote_source)
+    with pytest.raises(GitTransportError, match="--allow-remote"):
+        resolve_node_transport(conf, workspace_dir=tmp_path)
+
+    res = resolve_node_transport(conf, workspace_dir=tmp_path, allow_remote_clones=True)
+    assert res == (tmp_path / "cache" / "n_guard").resolve()
+    clone_cmd = mock_subproc.call_args[0][0]
+    assert clone_cmd[:6] == ["git", "clone", "--branch", "main", "--depth", "1"]
+    assert clone_cmd[6] == remote_source
+
+
+def _make_local_git_repo(repo_dir: pathlib.Path) -> None:
+    """Creates a committed local repository, so the git transport can be exercised offline."""
+    repo_dir.mkdir(parents=True, exist_ok=True)
+    (repo_dir / "grammar.gf").write_text("abstract G = {}\n", encoding="utf-8")
+    for cmd in (
+        ["git", "init", "-q", "-b", "main", str(repo_dir)],
+        ["git", "-C", str(repo_dir), "add", "-A"],
+        [
+            "git", "-C", str(repo_dir),
+            "-c", "user.name=LingoLOGOS Tests", "-c", "user.email=tests@lingologos.invalid",
+            "commit", "-q", "-m", "Add local git source",
+        ],
+    ):
+        subprocess.run(cmd, check=True, capture_output=True, text=True)
+
+
+@pytest.mark.parametrize("source_style", ["path", "file_url"])
+def test_local_git_source_resolves_without_opt_in(source_style, tmp_path):
+    """A git source that is a folder of this filesystem keeps working with no switch."""
+    repo_dir = tmp_path / "local_repo"
+    _make_local_git_repo(repo_dir)
+    if source_style == "path":
+        remote_source = str(repo_dir).replace("\\", "/")
+    else:
+        remote_source = repo_dir.as_uri()
+
+    res = resolve_node_transport(
+        {
+            "transport": "git",
+            "node_id": "n_local_git",
+            "remote_source": remote_source,
+            "branch": "main",
+            "local_cache_path": "cache/n_local_git",
+        },
+        workspace_dir=tmp_path,
+    )
+    assert res == (tmp_path / "cache" / "n_local_git").resolve()
+    assert (res / "grammar.gf").is_file()
+
+
+def test_federated_schema_rejects_unsafe_git_source_at_parse_time():
+    """Parsing a federation file refuses a git source that would instruct git."""
+    for remote_source in ("ext::sh -c touch pwned", "--upload-pack=evil", "http://127.0.0.1:9418/r.git"):
+        with pytest.raises(GitTransportError, match="Rejected git source"):
+            FederatedNodeConfig.from_dict(
+                {
+                    "node_id": "n_guard",
+                    "role": "validator",
+                    "transport": "git",
+                    "remote_source": remote_source,
+                    "local_cache_path": "cache/n_guard",
+                }
+            )
+
+
+def test_federated_schema_requires_boolean_opt_in_key():
+    """The opt-in key is a boolean, so a value such as a string never silently enables cloning."""
+    with pytest.raises(SchemaValidationError, match="allow_remote_clones must be a boolean"):
+        FederatedTopologyConfig.from_dict(
+            {
+                "federation_name": "guard_federation",
+                "version": "2.0.0",
+                "description": "Opt-in key with the wrong type",
+                "allow_remote_clones": "yes",
+                "nodes": [
+                    {
+                        "node_id": "n_local",
+                        "role": "proponent",
+                        "transport": "local",
+                        "local_cache_path": "datasets/n_local",
+                    }
+                ],
+                "routing_rules": [],
+            }
+        )
+
+
+@patch("subprocess.run")
+def test_default_federated_mesh_does_not_clone_its_declared_remote(mock_subproc, tmp_path):
+    """The shipped mesh keeps an https source uncloned until the operator opts in."""
+    mesh_path = pathlib.Path("topologies/federated_mesh.json")
+    data = json.loads(mesh_path.read_text(encoding="utf-8"))
+    # The shipped file carries no opt-in key, so cloning stays off for a plain run.
+    assert "allow_remote_clones" not in data
+    assert FederatedTopologyConfig.from_dict(data).allow_remote_clones is False
+
+    orch = MultiInstanceOrchestrator.from_config_file(
+        config_path=mesh_path,
+        datasets_dir=pathlib.Path("datasets"),
+        runtime_state_dir=tmp_path / "runtime",
+        workspace_dir=pathlib.Path("."),
+    )
+    with pytest.raises(GitTransportError, match="https://github.com/tailot/LingoLOGOS.git") as exc:
+        orch.validate_static()
+
+    # The refusal happens before the transport, so neither a clone nor a pull of the cache runs.
+    assert "--allow-remote" in str(exc.value)
+    mock_subproc.assert_not_called()
+
+
+@patch("subprocess.run")
+def test_topology_opt_in_key_enables_declared_remote_clone(mock_subproc, tmp_path):
+    """Setting allow_remote_clones in the federation file enables the clone of the mesh source."""
+    data = json.loads(pathlib.Path("topologies/federated_mesh.json").read_text(encoding="utf-8"))
+    data["allow_remote_clones"] = True
+    fed_path = tmp_path / "fed_mesh_opt_in.json"
+    fed_path.write_text(json.dumps(data), encoding="utf-8")
+
+    orch = MultiInstanceOrchestrator.from_config_file(
+        config_path=fed_path,
+        datasets_dir=tmp_path / "datasets",
+        runtime_state_dir=tmp_path / "runtime",
+        workspace_dir=tmp_path,
+    )
+    assert orch.allow_remote_clones is True
+
+    beta = next(node for node in orch.federated_config.nodes if node.node_id == "agente_beta")
+    resolved = orch.resolver.resolve(beta.to_dict())
+    assert resolved["root_path"] == (tmp_path / "cache" / "nodes" / "agente_beta").resolve()
+    clone_cmd = mock_subproc.call_args[0][0]
+    assert clone_cmd[:2] == ["git", "clone"]
+    assert MESH_GIT_SOURCE in clone_cmd
 
 
 def test_federated_node_auth_token_env_roundtrip():

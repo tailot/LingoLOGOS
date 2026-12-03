@@ -8,6 +8,13 @@ Supports:
 Failures of the git transport are reported as OrchestratorError with an English message, so a
 session never dies on a raw subprocess traceback coming from the transport layer.
 
+Transport safety of the git source is enforced before any git subprocess is started, through
+validate_git_source in the schema module: the "ext::" family of transport prefixes, values that
+begin with '-' or '!', and schemes outside the allowlist are refused, because git would read them
+as instructions rather than as the location of a repository. A source naming a network host is
+cloned only when the operator opts in with the --allow-remote switch or the allow_remote_clones
+key of the federation file; plain paths and file:// URLs stay available by default.
+
 Follows English-only, ASCII-only rules and avoids apostrophes.
 """
 
@@ -15,7 +22,14 @@ import subprocess
 import pathlib
 from typing import Dict, Any, Union, Optional, Sequence
 
-from .schema import OrchestratorError
+from .schema import (
+    ALLOW_REMOTE_CLONES_FLAG,
+    ALLOW_REMOTE_CLONES_KEY,
+    GitTransportError,
+    OrchestratorError,
+    is_remote_git_source,
+    validate_git_source,
+)
 
 #: Budget for one git synchronisation of a remote node, in seconds. Without it a hung
 #: repository endpoint would block the session before the first turn is dispatched.
@@ -66,18 +80,39 @@ def _run_git(arguments: Sequence[str], repo_url: str) -> None:
 def resolve_node_transport(
     node_config: Dict[str, Any],
     workspace_dir: Optional[pathlib.Path] = None,
+    allow_remote_clones: bool = False,
 ) -> Union[pathlib.Path, str]:
     """Resolves execution location or remote target for a given node configuration.
 
     For git transport the repository is synchronized into the local cache directory: a shallow
-    clone on the first encounter, an incremental pull afterwards.
+    clone on the first encounter, an incremental pull afterwards. The declared source is validated
+    first (see validate_git_source), and a source naming a network host is synchronized only when
+    allow_remote_clones is set, so a topology file cannot pull code from the network by itself.
     """
     transport = node_config.get("transport", "local")
 
     if transport == "git":
-        repo_url = node_config["remote_source"]
-        cache_path = _local_base_dir(node_config, workspace_dir)
+        node_id = node_config.get("node_id", "unknown")
+        repo_url = validate_git_source(node_config.get("remote_source"))
+
+        if is_remote_git_source(repo_url) and not allow_remote_clones:
+            raise GitTransportError(
+                f"Git source '{repo_url}' of node '{node_id}' names a network host and was not "
+                f"synchronized, because remote cloning is opt-in. Pass {ALLOW_REMOTE_CLONES_FLAG} "
+                f"on the command line or set the '{ALLOW_REMOTE_CLONES_KEY}' key of the federation "
+                "file to true to enable it."
+            )
+
         branch = node_config.get("branch", "main")
+        # The branch reaches git as the argument of --branch, so a value that starts with '-'
+        # would be parsed as one of the options of the clone command rather than as a name.
+        if not isinstance(branch, str) or not branch.strip() or branch.strip().startswith("-"):
+            raise GitTransportError(
+                f"Rejected branch '{branch}' of node '{node_id}': a branch name starting with '-' "
+                "is parsed by git as a command line option."
+            )
+
+        cache_path = _local_base_dir(node_config, workspace_dir)
 
         if not cache_path.exists():
             cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,10 +132,19 @@ def resolve_node_transport(
 
 
 class NodeResolver:
-    """Universal resolver for node resources across local, git, and http transports."""
+    """Universal resolver for node resources across local, git, and http transports.
 
-    def __init__(self, workspace_dir: Optional[pathlib.Path] = None):
+    allow_remote_clones carries the opt-in of the session for git sources naming a network host;
+    it defaults to False, so a resolver built without the switch never clones from the network.
+    """
+
+    def __init__(
+        self,
+        workspace_dir: Optional[pathlib.Path] = None,
+        allow_remote_clones: bool = False,
+    ):
         self.workspace_dir = pathlib.Path(workspace_dir or ".").resolve()
+        self.allow_remote_clones = bool(allow_remote_clones)
 
     def resolve(self, node_config: Dict[str, Any]) -> Dict[str, Any]:
         """Resolves node transport and locates required specification files.
@@ -115,7 +159,11 @@ class NodeResolver:
         """
         transport = node_config.get("transport", "local")
         specs = node_config.get("specs", {})
-        res = resolve_node_transport(node_config, workspace_dir=self.workspace_dir)
+        res = resolve_node_transport(
+            node_config,
+            workspace_dir=self.workspace_dir,
+            allow_remote_clones=self.allow_remote_clones,
+        )
 
         if transport == "http":
             return {

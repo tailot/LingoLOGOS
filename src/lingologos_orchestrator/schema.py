@@ -3,6 +3,7 @@
 RFC identifier: LingoLOGOS-MULTI-ORCH-v1
 """
 
+import re
 from dataclasses import dataclass, field
 from typing import List, Dict, Any, Optional
 
@@ -30,6 +31,110 @@ class StaticValidationError(OrchestratorError):
 class SMTVerificationError(OrchestratorError):
     """Raised when SMT verification fails unexpectedly."""
     pass
+
+
+class GitTransportError(OrchestratorError):
+    """Raised when a declared git source fails the transport safety validation."""
+    pass
+
+
+#: Schemes a git source may name. git resolves any unknown "name::" prefix through an external
+#: helper program (ext:: runs an arbitrary command), so nothing outside this allowlist is ever
+#: handed to a git subprocess. Plain filesystem paths and file:// URLs are local sources.
+ALLOWED_GIT_URL_SCHEMES = ("https", "ssh", "git", "file")
+
+#: Schemes among the allowed ones that name a network host, so cloning them is a remote clone.
+REMOTE_GIT_URL_SCHEMES = ("https", "ssh", "git")
+
+#: CLI switch and topology key that enable cloning of a network git source. Both names appear in
+#: the error message a blocked node reports, so the operator sees how to enable the transport.
+ALLOW_REMOTE_CLONES_FLAG = "--allow-remote"
+ALLOW_REMOTE_CLONES_KEY = "allow_remote_clones"
+
+#: Windows drive absolute path, for example C:/repos/specs or C:\\repos\\specs.
+_WINDOWS_DRIVE_PATH = re.compile(r"[A-Za-z]:[\\/].*")
+
+
+def validate_git_source(source: Any) -> str:
+    """Validates a declared git source and returns it, or raises GitTransportError.
+
+    Three shapes of argument are instructions to git rather than locations of a repository, and
+    all three are rejected before any git subprocess is started:
+
+      * a "name::" transport prefix: ext:: and every other remote helper run a program;
+      * a value beginning with "-": git parses it as one of its own command line options;
+      * a value beginning with "!": git executes the rest of the value as a command.
+
+    A URL is accepted only when its scheme is in ALLOWED_GIT_URL_SCHEMES. A value with no scheme
+    has to look like a filesystem path, so the scp style "host:path" spelling is rejected and
+    ssh:// has to be written out when a host is meant.
+    """
+    if not isinstance(source, str) or not source.strip():
+        raise GitTransportError("Git source must be a non-empty string.")
+    text = source.strip()
+
+    if any(ord(character) < 32 for character in text):
+        raise GitTransportError(
+            f"Rejected git source '{text}': control characters are not permitted in a git source."
+        )
+    if text.startswith("-"):
+        raise GitTransportError(
+            f"Rejected git source '{text}': a value starting with '-' is parsed by git as a "
+            "command line option instead of a repository location."
+        )
+    if text.startswith("!"):
+        raise GitTransportError(
+            f"Rejected git source '{text}': a value starting with '!' tells git to run the rest "
+            "of the value as a command."
+        )
+
+    marker = text.find("::")
+    if marker != -1:
+        prefix = text[:marker] if marker else "(empty)"
+        allowed = ", ".join(scheme + "://" for scheme in ALLOWED_GIT_URL_SCHEMES)
+        raise GitTransportError(
+            f"Rejected git source '{text}': the transport prefix '{prefix}::' makes git launch an "
+            f"external helper program. Only these schemes are allowed: {allowed}."
+        )
+
+    scheme_end = text.find("://")
+    if scheme_end != -1:
+        scheme = text[:scheme_end].lower()
+        if scheme not in ALLOWED_GIT_URL_SCHEMES:
+            allowed = ", ".join(name + "://" for name in ALLOWED_GIT_URL_SCHEMES)
+            raise GitTransportError(
+                f"Rejected git source '{text}': the scheme '{scheme}://' is not in the git source "
+                f"allowlist. Only these schemes are allowed: {allowed}."
+            )
+        if any(character.isspace() for character in text):
+            raise GitTransportError(
+                f"Rejected git source '{text}': whitespace inside a git URL is not accepted."
+            )
+        return text
+
+    # No scheme at all: accept only values that plainly name a local filesystem path, so that no
+    # implicit host or transport syntax reaches git.
+    if _WINDOWS_DRIVE_PATH.fullmatch(text):
+        return text
+    if text.startswith(("/", "./", "../", ".\\", "..\\", "\\\\")):
+        return text
+    if ":" in text:
+        raise GitTransportError(
+            f"Rejected git source '{text}': the scp style 'host:path' spelling is ambiguous and is "
+            "not accepted. Write the host out as ssh://<host>/<path>."
+        )
+    return text
+
+
+def is_remote_git_source(source: str) -> bool:
+    """Returns True when a validated git source names a network host instead of a local path.
+
+    file:// URLs and plain paths are local transports: they read the filesystem of this machine
+    and need no opt-in. https://, ssh:// and git:// reach out to a host and are cloned only when
+    the operator explicitly enables remote cloning.
+    """
+    scheme_end = source.find("://")
+    return scheme_end != -1 and source[:scheme_end].lower() in REMOTE_GIT_URL_SCHEMES
 
 
 @dataclass
@@ -417,6 +522,9 @@ class FederatedNodeConfig:
         if transport == "git":
             if not remote_source or not isinstance(remote_source, str):
                 raise SchemaValidationError("remote_source is required for git transport.")
+            # The same rule the transport resolver applies at run time: a declared source is
+            # validated when the topology is parsed, so an unsafe value never reaches git.
+            remote_source = validate_git_source(remote_source)
         elif transport == "http":
             if not endpoint_url or not isinstance(endpoint_url, str):
                 raise SchemaValidationError("endpoint_url is required for http transport.")
@@ -493,12 +601,19 @@ class FederatedRoutingRule:
 
 @dataclass
 class FederatedTopologyConfig:
-    """Federated multi-node mesh topology specification."""
+    """Federated multi-node mesh topology specification.
+
+    allow_remote_clones records the opt-in of the operator for network git transports. It stays
+    False unless the federation file sets it explicitly, because a declared https:// or ssh://
+    source would otherwise be cloned at the start of every session. Local paths and file:// URLs
+    are unaffected: they read this filesystem and are always permitted.
+    """
     federation_name: str
     version: str
     description: str
     nodes: List[FederatedNodeConfig]
     routing_rules: List[FederatedRoutingRule]
+    allow_remote_clones: bool = False
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "FederatedTopologyConfig":
@@ -510,6 +625,7 @@ class FederatedTopologyConfig:
         desc = data.get("description", "")
         nodes_raw = data.get("nodes")
         rules_raw = data.get("routing_rules", [])
+        allow_remote = data.get(ALLOW_REMOTE_CLONES_KEY, False)
 
         if not isinstance(fed_name, str) or not fed_name.strip():
             raise SchemaValidationError("federation_name must be a non-empty string.")
@@ -517,6 +633,10 @@ class FederatedTopologyConfig:
             raise SchemaValidationError("nodes must be a non-empty list.")
         if not isinstance(rules_raw, list):
             raise SchemaValidationError("routing_rules must be a list.")
+        if not isinstance(allow_remote, bool):
+            raise SchemaValidationError(
+                f"{ALLOW_REMOTE_CLONES_KEY} must be a boolean: cloning a network git source is opt-in."
+            )
 
         nodes = [FederatedNodeConfig.from_dict(n) for n in nodes_raw]
         node_ids = [n.node_id for n in nodes]
@@ -537,6 +657,7 @@ class FederatedTopologyConfig:
             description=desc,
             nodes=nodes,
             routing_rules=rules,
+            allow_remote_clones=allow_remote,
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -546,6 +667,7 @@ class FederatedTopologyConfig:
             "description": self.description,
             "nodes": [n.to_dict() for n in self.nodes],
             "routing_rules": [r.to_dict() for r in self.routing_rules],
+            ALLOW_REMOTE_CLONES_KEY: self.allow_remote_clones,
         }
 
     def to_legacy_topology(self, max_turns: int = 15) -> TopologyConfig:

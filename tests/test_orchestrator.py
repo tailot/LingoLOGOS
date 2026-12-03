@@ -9,6 +9,7 @@ Validates:
   5. Formal SMT-LIB 2 and Z3 constraint verification
   6. Termination conditions (UNSAT breaker, SAT convergence, max turns)
   7. CLI entrypoints
+  8. Opt-in transport of the git sources a federation declares, at the CLI boundary
 """
 
 import os
@@ -17,7 +18,9 @@ import json
 import subprocess
 import pytest
 from pathlib import Path
+from unittest.mock import patch, MagicMock
 
+from lingologos_orchestrator import cli
 from lingologos_orchestrator.schema import (
     TopologyConfig,
     Envelope,
@@ -457,3 +460,54 @@ def test_cli_execution_from_subprocess():
     assert data["sessionId"] == "lingologos-multiagent-01"
     assert data["success"] is True
     assert len(data["records"]) > 0
+
+
+# ---------------------------------------------------------------------------
+# 8. Transport safety of the git source at the CLI boundary
+#
+# The federated mesh declares an https git source for one of its nodes. Cloning such a source
+# is an action with side effects on the machine, so the CLI performs it only when the operator
+# passes --allow-remote, and it refuses the topology before any git process is started.
+# ---------------------------------------------------------------------------
+
+
+def test_cli_refuses_declared_remote_git_source_without_flag(tmp_path, monkeypatch, capsys):
+    """Without --allow-remote the CLI exits with an error and never starts git for the remote."""
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "lingologos-orchestrator",
+            "--config", "topologies/federated_mesh.json",
+            "--datasets", "datasets",
+            "--runtime-state", str(tmp_path / "runtime"),
+        ],
+    )
+    with patch("subprocess.run") as mock_subproc:
+        exit_code = cli.main()
+    err = capsys.readouterr().err
+
+    assert exit_code == 2
+    assert "https://github.com/tailot/LingoLOGOS.git" in err
+    assert "--allow-remote" in err
+    mock_subproc.assert_not_called()
+
+
+def test_cli_allow_remote_flag_reaches_the_orchestrator(tmp_path, monkeypatch):
+    """The --allow-remote switch is forwarded to the orchestrator as allow_remote_clones."""
+    for flag, expected in ((None, False), ("--allow-remote", True)):
+        argv = [
+            "lingologos-orchestrator",
+            "--config", "topologies/federated_mesh.json",
+            "--datasets", "datasets",
+            "--runtime-state", str(tmp_path / "runtime"),
+        ]
+        if flag:
+            argv.append(flag)
+        monkeypatch.setattr(sys, "argv", argv)
+
+        with patch.object(cli.MultiInstanceOrchestrator, "from_config_file") as factory:
+            factory.return_value = MagicMock()
+            assert cli.main() == 0
+
+        assert factory.call_args.kwargs["allow_remote_clones"] is expected
