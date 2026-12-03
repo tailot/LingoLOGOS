@@ -1,4 +1,4 @@
-"""Workbench shell: five modules over one workspace, sharing one log console.
+"""Workbench shell: six modules over one workspace, sharing one log console.
 
 The shell owns nothing except coordination. It holds the workspace scan, hands a copy of
 it to every module on refresh, and routes the handful of cross module requests the
@@ -40,6 +40,7 @@ from gui.paths import (
 from gui.workers import ScanWorker, shutdown_thread
 
 from gui.views.canvas import CanvasPanel
+from gui.views.chat import ChatPanel
 from gui.views.dataset import DatasetPanel
 from gui.views.hardware import HardwarePanel
 from gui.views.lllayer import OrchestratorPanel
@@ -51,6 +52,7 @@ TAB_ORDER = (
     ("hardware", "Board and Hardware"),
     ("dataset", "Datasets and Payloads"),
     ("source", "SystemVerilog Source"),
+    ("chat", "Datasets Chat"),
 )
 DOCK_TITLE = "Execution and Verification Log"
 # How long the workspace scan may take to come back when the window is closing. A scan
@@ -109,12 +111,14 @@ class WorkbenchWindow(QMainWindow):
         self.hardware = HardwarePanel(self.workspace)
         self.dataset = DatasetPanel(self.workspace)
         self.source = SourcePanel(self.workspace)
+        self.chat = ChatPanel(self.workspace)
         self.panels = {
             "canvas": self.canvas,
             "lllayer": self.orchestrator,
             "hardware": self.hardware,
             "dataset": self.dataset,
             "source": self.source,
+            "chat": self.chat,
         }
         for key, title in TAB_ORDER:
             self.tabs.addTab(self.panels[key], title)

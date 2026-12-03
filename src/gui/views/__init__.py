@@ -14,10 +14,11 @@ from __future__ import annotations
 from importlib import import_module
 from typing import Any, List
 
-__all__ = ["CanvasPanel", "DatasetPanel", "HardwarePanel", "OrchestratorPanel", "SourcePanel"]
+__all__ = ["CanvasPanel", "ChatPanel", "DatasetPanel", "HardwarePanel", "OrchestratorPanel", "SourcePanel"]
 
 _PANELS = {
     "CanvasPanel": ("canvas", "CanvasPanel"),
+    "ChatPanel": ("chat", "ChatPanel"),
     "DatasetPanel": ("dataset", "DatasetPanel"),
     "HardwarePanel": ("hardware", "HardwarePanel"),
     "OrchestratorPanel": ("lllayer", "OrchestratorPanel"),

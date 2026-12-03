@@ -1439,6 +1439,7 @@ One tab of the shell window per module:
 3. **Board viewer** (`views/hardware.py`, `model/hardware.py`, `model/exportdoc.py`): the schematic is derived from the files found in the workspace, so a board with N dies renders without the interface knowing N.
 4. **Dataset manager** (`views/dataset.py`, `model/dataset.py`): paged `QTableView` over `.json`, `.jsonl` and `.txt` payloads.
 5. **SystemVerilog analyzer** (`views/sv.py`, `model/svdoc.py`): symbols, mesh masks, tasks, verdict lines, and the Verilator hand off.
+6. **Datasets chat** (`views/chat.py`, `model/chatlog.py`, `workers/query.py`): a text box that asks the question tools the workspace exposes and shows the answer. Discovery reads the profile pattern `query_tool_glob`, so the module offers one choice per `datasets/*/tools/ask.py` found on disk without knowing those names. Ask runs the tool as a separate process of the workbench interpreter with the machine readable flag `query_json_flag` and a bounded wait of `query_timeout_seconds`; the whole output comes back on one signal, the log lines above and the JSON record after. `parse_answer` reads the record defensively, from the first brace, and `answer_text` and `status_of` pull the answer line and the final state out of it whatever the tool calls them. The conversation is stored by the Qt free `ChatLog` at `runtime_state/chat/conversations.json`, recorded at once so closing the window loses nothing, bounded to `MAX_EXCHANGES` (400) exchanges, and a broken history file is reported on a chip instead of raising. While a question is open the row is disabled and Stop kills the process group.
 
 The layers are strict. `model/` is Qt free and holds every parser. `workers/` is the only place that drives threads. `views/` holds the widgets. `paths.py` scans the workspace and assigns each file the role of its location. The scan is bounded: the walk stops at the depth limit of each role instead of enumerating whole subtrees, it never enters environments and caches (`.venv*`, `site-packages`, `__pycache__`, `.git`), and it never walks a link to a directory nor lists one as an artifact, so a workspace holding a published dataset with a hundred thousand witness files stays rescannable in the background worker.
 
@@ -1471,6 +1472,9 @@ The project is reached only through files read and commands launched. The names 
 | `simulation_cwd` | `asic_chip` | Working directory of a direct Verilator run. Empty: the workspace root. |
 | `verilator_objdir` | `asic_chip/sim/obj_dir_tb` | Object directory of a direct Verilator run. |
 | `make_targets` | four targets | Target name to label, for the target list. |
+| `query_tool_glob` | `datasets/*/tools/ask.py` | Pattern under the root where the chat module finds its question tools. Empty: chat unavailable. |
+| `query_json_flag` | `--json` | Flag the chat appends so the tool answers with a machine readable record. |
+| `query_timeout_seconds` | `180` | Bounded wait the chat gives one question. |
 
 Default `directories`: `config` is `config`, `topologies` is `topologies`, `datasets` is `datasets`, `artifacts` is `export_artifacts`, `hardware` is `asic_chip`, `rtl` is `asic_chip/rtl`, `sim` is `asic_chip/sim`, `runtime_state` is `runtime_state`, `sources` is `src`.
 
@@ -1491,7 +1495,7 @@ Each `load_path` call of the SystemVerilog panel takes a serial number, and a pa
 ### 16.6 Tests
 
 `tests/test_workbench_*.py` run headless with `QT_QPA_PLATFORM=offscreen`, which the GUI test modules set themselves before importing Qt and which `.github/workflows/ci.yml` also sets for the whole job. On Linux the Qt wheels need native libraries that a bare runner does not carry (`libegl1`, `libgl1`, `libglib2.0-0`, `libfontconfig1`, `libxkbcommon-x11-0`, the `libxcb-*` pieces), so the pipeline installs them in a step before the dependencies: without them importing `PyQt6.QtWidgets` fails with `libEGL.so.1: cannot open shared object file`. A host that still cannot load Qt must not abort the gate: the modules that build widgets (`test_workbench_shell.py`, `test_workbench_layout.py`) wrap their Qt imports in a module level `pytest.skip` naming the failure, and the two modules that need Qt only at one point (`test_workbench_paths.py`, `test_workbench_offline_guard.py`) ask for `gui.app` and `gui.theme` inside the tests that use them, so the filesystem tests and every source scan of the offline gate run even where Qt is unusable.
-`test_workbench_profile.py` covers the profile (defaults, overrides, switched off features, bad files, discovery) and YAML topologies; `test_workbench_isolation.py` covers section 16.2; `test_workbench_shell.py` covers the five modules, their routes and the parse request rule; `test_workbench_layout.py` covers section 16.7.
+`test_workbench_profile.py` covers the profile (defaults, overrides, switched off features, bad files, discovery) and YAML topologies; `test_workbench_isolation.py` covers section 16.2; `test_workbench_shell.py` covers the six modules, their routes and the parse request rule; `test_workbench_chat.py` covers the chat module (discovery, answer parsing, saved history, the query plan and the worker end to end against stub tools that answer, fail and hang); `test_workbench_layout.py` covers section 16.7.
 
 ### 16.7 Liquid panels, node cards and view navigation
 

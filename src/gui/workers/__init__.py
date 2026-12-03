@@ -28,6 +28,7 @@ from .runner import (
     python_path_for,
     verdict_of_line,
 )
+from .query import QueryWorker, build_query_plan
 from .session import SessionRunner, TranscriptReplayer
 from .shutdown import DEFAULT_WAIT_MS, shutdown_thread, shutdown_threads
 
@@ -37,12 +38,14 @@ __all__ = [
     "CommandWorker",
     "ExportOptions",
     "ParseWorker",
+    "QueryWorker",
     "ScanWorker",
     "SessionRunner",
     "ToolPlan",
     "TranscriptReplayer",
     "build_export_plan",
     "build_make_plan",
+    "build_query_plan",
     "build_verilator_plan",
     "classify_line",
     "export_note",

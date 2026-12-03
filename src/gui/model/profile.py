@@ -63,6 +63,17 @@ DEFAULT_DIRECTORIES: Dict[str, str] = {
 # corpus never turns the interface into a memory hog. Zero or less means no bound.
 DEFAULT_DATASET_MAX_ROWS = 50000
 
+# How the datasets chat module finds the tools it can ask a question to. The pattern is
+# relative to the workspace root and uses forward slashes, like every other profile path;
+# an empty pattern switches the module off and it says so in its own status chip.
+DEFAULT_QUERY_TOOL_GLOB = "datasets/*/tools/ask.py"
+
+# The flag that makes a query tool answer with machine readable JSON, and how long the
+# workbench waits for one answer before it calls the tool back. A live session over ten
+# nodes is not fast, so the wait is generous by default and the profile can change it.
+DEFAULT_QUERY_JSON_FLAG = "--json"
+DEFAULT_QUERY_TIMEOUT_SECONDS = 180
+
 DEFAULT_MAKE_TARGETS: Dict[str, str] = {
     "lint-topology": "Verilator lint of the topology router and its board",
     "sim-topology": "Topology testbench simulation, prints FINAL VERDICT",
@@ -89,10 +100,12 @@ _TEXT_KEYS: Tuple[str, ...] = (
     "makefile",
     "simulation_cwd",
     "verilator_objdir",
+    "query_tool_glob",
+    "query_json_flag",
 )
 _LIST_KEYS: Tuple[str, ...] = ("session_python_path",)
 _MAP_KEYS: Tuple[str, ...] = ("directories", "make_targets")
-_INT_KEYS: Tuple[str, ...] = ("dataset_max_rows",)
+_INT_KEYS: Tuple[str, ...] = ("dataset_max_rows", "query_timeout_seconds")
 
 
 @dataclass(frozen=True)
@@ -114,6 +127,9 @@ class Profile:
     verilator_objdir: str = "asic_chip/sim/obj_dir_tb"
     make_targets: Dict[str, str] = field(default_factory=lambda: dict(DEFAULT_MAKE_TARGETS))
     dataset_max_rows: int = DEFAULT_DATASET_MAX_ROWS
+    query_tool_glob: str = DEFAULT_QUERY_TOOL_GLOB
+    query_json_flag: str = DEFAULT_QUERY_JSON_FLAG
+    query_timeout_seconds: int = DEFAULT_QUERY_TIMEOUT_SECONDS
     problems: Tuple[str, ...] = ()
     source: Optional[Path] = None
 
@@ -146,6 +162,11 @@ class Profile:
     def dataset_row_limit(self) -> int:
         """Rows of one payload file the interface keeps in memory; zero means no bound."""
         return max(0, int(self.dataset_max_rows))
+
+    @property
+    def has_query_tools(self) -> bool:
+        """Whether this workspace declares where a datasets chat can find tools to ask."""
+        return bool(self.query_tool_glob)
 
     def describe(self) -> str:
         """One line for the console and the verbose start up report."""

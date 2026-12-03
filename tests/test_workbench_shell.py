@@ -1,9 +1,9 @@
-"""The workbench shell: five modules, one console, filesystem driven, nothing blocking.
+"""The workbench shell: six modules, one console, filesystem driven, nothing blocking.
 
 These tests build the real window against the real repository tree, with Qt running on the
 offscreen platform so no window is ever shown. They cover:
 
-  1. The shell is a main window holding exactly the five documented modules, one shared log
+  1. The shell is a main window holding exactly the six documented modules, one shared log
      console dock, menus, a toolbar and status chips.
   2. The background workspace scan fills every module and the chips, without freezing.
   3. Cross module routes: board to canvas, masks to the schematic, dataset record to a node,
@@ -85,12 +85,12 @@ def role_paths(window: WorkbenchWindow, role: str):
 
 
 # --------------------------------------------------------------------------- shell shape
-def test_the_shell_is_a_main_window_holding_exactly_the_five_modules(qapp):
+def test_the_shell_is_a_main_window_holding_exactly_the_six_modules(qapp):
     window = WorkbenchWindow(open_workspace(REPO_ROOT))
     try:
         assert window.inherits("QMainWindow")
         assert isinstance(window.tabs, QTabWidget)
-        assert window.tabs.count() == len(TAB_ORDER) == 5
+        assert window.tabs.count() == len(TAB_ORDER) == 6
         assert [window.tabs.tabText(index) for index in range(window.tabs.count())] == [
             title for _, title in TAB_ORDER
         ]
@@ -163,7 +163,7 @@ def test_the_scan_finds_the_roles_the_workbench_is_built_around(shell):
 def test_the_modules_are_repainted_after_a_rescan_without_losing_the_window(shell, qapp):
     shell.start_scan()
     assert pump(qapp, until=lambda: shell.scan_worker is None and bool(shell.scan))
-    assert shell.tabs.count() == 5
+    assert shell.tabs.count() == 6
 
 
 # --------------------------------------------------------------------------- cross module routes
@@ -282,7 +282,7 @@ def test_a_replayed_transcript_reaches_the_other_four_modules(shell, qapp):
     assert len(pings) == len(events)
     assert orchestrator.node_rows, "each node keeps a model assignment row"
     assert len(canvas.scene.graph.nodes) >= nodes_before
-    assert shell.tabs.count() == 5
+    assert shell.tabs.count() == 6
 
 
 @pytest.mark.slow
@@ -328,7 +328,7 @@ def test_every_module_paints_itself_without_needing_a_web_view(shell, qapp):
         assert not image.isNull()
         assert image.width() > 0 and image.height() > 0
         painted.append((shell.tabs.tabText(index), image.width(), image.height()))
-    assert len(painted) == 5
+    assert len(painted) == 6
     assert all(width >= 100 for _, width, _ in painted)
 
 
