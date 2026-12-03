@@ -41,19 +41,20 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from gui.model.profile import DEFAULT_PROFILE
 from gui.model.svdoc import SvAnalysis, SvSymbol, load_sv
 
 from .. import theme, widgets
-from ..paths import HDL_SUFFIXES, Workspace, open_workspace
+from ..paths import HDL_SUFFIXES, Workspace
 from ..workers import (
     CommandWorker,
     ParseWorker,
     build_make_plan,
     build_verilator_plan,
     probe_verilator,
-    shutdown_threads,
     verdict_of_line,
 )
+from .base import PanelBase
 
 HDL_ROLES = ("testbench", "rtl", "board", "netlist")
 SYMBOL_GROUPS = (
@@ -66,7 +67,7 @@ SYMBOL_GROUPS = (
     ("instances", "instances"),
 )
 BOLD_KEYS = ("verdict", "decl", "mask", "param")
-MAKE_TARGET_FOR_TB = "sim-tb"
+MAKE_TARGET_FOR_TB = DEFAULT_PROFILE.build_target("testbench")
 MAX_MARKS = 500
 
 
@@ -244,21 +245,18 @@ class SourceCodeView(QPlainTextEdit):
 # ---------------------------------------------------------------------------
 # Panel
 # ---------------------------------------------------------------------------
-class SourcePanel(QWidget):
+class SourcePanel(PanelBase):
     """Testbench module: source viewer, symbol index, gate level runner controls."""
 
     masks_requested = pyqtSignal(str)
 
     def __init__(self, workspace: Optional[Workspace] = None, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self.workspace = workspace or open_workspace(Path.cwd())
+        super().__init__(workspace, parent)
         self.analysis: Optional[SvAnalysis] = None
-        self.console: Optional[widgets.LogConsole] = None
-        self.parser: Optional[ParseWorker] = None
+        self.claim_workers("parser", "runner")
         # Serial of the newest parse request. A result that belongs to an older request is
         # dropped, so the file the user asked for last is the file the panel ends up with.
         self._parse_serial = 0
-        self.runner: Optional[CommandWorker] = None
         self.run_plan: Any = None
         self.make_plan: Any = None
         self.verilator: Any = None
@@ -268,9 +266,7 @@ class SourcePanel(QWidget):
 
     # --- layout --------------------------------------------------------------
     def _build(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(8, 8, 8, 8)
-        root.addLayout(self._file_row())
+        self.root.addLayout(self._file_row())
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
         self.symbols = QTreeWidget()
@@ -289,9 +285,9 @@ class SourcePanel(QWidget):
         splitter.addWidget(right)
         splitter.setStretchFactor(0, 2)
         splitter.setStretchFactor(1, 5)
-        root.addWidget(splitter, 1)
+        self.root.addWidget(splitter, 1)
 
-        root.addWidget(self._run_card())
+        self.root.addWidget(self._run_card())
 
         self.chip_lines = widgets.Chip("lines -")
         self.chip_params = widgets.Chip("localparams -")
@@ -299,13 +295,12 @@ class SourcePanel(QWidget):
         self.chip_tasks = widgets.Chip("tasks -")
         self.chip_verdicts = widgets.Chip("verdict lines -")
         self.chip_verdict = widgets.Chip("no verdict")
-        bar = widgets.ToolRow()
-        for chip in (self.chip_lines, self.chip_params, self.chip_masks, self.chip_tasks, self.chip_verdicts, self.chip_verdict):
-            bar.add(chip)
-        bar.add_spacer()
-        self.status = widgets.Chip("idle")
-        bar.add(self.status)
-        root.addWidget(bar)
+        self.root.addWidget(
+            self.chip_strip(
+                (self.chip_lines, self.chip_params, self.chip_masks, self.chip_tasks, self.chip_verdicts, self.chip_verdict),
+                status_text="idle",
+            )
+        )
 
     def _file_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -353,7 +348,7 @@ class SourcePanel(QWidget):
         self.btn_verilator.setObjectName("Primary")
         self.btn_verilator.clicked.connect(lambda: self._run(self.run_plan))
         row.add(self.btn_verilator)
-        self.btn_make = QPushButton("Run make sim-tb")
+        self.btn_make = QPushButton(f"Run make {MAKE_TARGET_FOR_TB}")
         self.btn_make.clicked.connect(lambda: self._run(self.make_plan))
         row.add(self.btn_make)
         self.btn_stop = QPushButton("Stop")
@@ -375,13 +370,6 @@ class SourcePanel(QWidget):
         return card
 
     # --- console and refresh -------------------------------------------------
-    def attach_console(self, console: widgets.LogConsole) -> None:
-        self.console = console
-
-    def _say(self, message: str, level: str = "info") -> None:
-        if self.console is not None:
-            self.console.log(message, level)
-
     def refresh(self, scan: Any = None) -> None:
         """Offer every HDL file the workspace scan found."""
         source = scan if isinstance(scan, dict) else self.workspace.scan
@@ -426,7 +414,7 @@ class SourcePanel(QWidget):
         worker = ParseWorker(load_sv, path, self)
         worker.parsed.connect(lambda analysis, serial=serial: self._parsed_if_current(serial, analysis))
         worker.failed.connect(lambda message, serial=serial: self._parse_failed(serial, path, message))
-        self.parser = worker
+        self.own_worker("parser", worker)
         worker.start()
         return True
 
@@ -591,7 +579,7 @@ class SourcePanel(QWidget):
         runner = CommandWorker(plan, self)
         runner.line_ready.connect(self._tool_line)
         runner.ended.connect(self._tool_finished)
-        self.runner = runner
+        self.own_worker("runner", runner)
         runner.start()
 
     def _tool_line(self, line: str, level: str) -> None:
@@ -633,10 +621,6 @@ class SourcePanel(QWidget):
         if verdict:
             self.chip_verdict.setText(str(verdict))
             self.chip_verdict.set_tone("pass" if "PASS" in str(verdict).upper() else "fail")
-
-    def stop_worker(self) -> None:
-        """Interrupt the parse and the tool run, and wait for both threads to come back."""
-        shutdown_threads((self.parser, self.runner))
 
 
 __all__ = ["LineNumberArea", "SourceCodeView", "SourcePanel", "SvHighlighter"]

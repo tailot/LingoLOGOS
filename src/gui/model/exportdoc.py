@@ -21,6 +21,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .profile import DEFAULT_PROFILE
+
 MANIFEST_NAME = "manifest.json"
 MANIFEST_SCHEMA = "lingologos-export-v1"
 
@@ -45,7 +47,7 @@ def manifest_path(root: Any) -> Path:
     direct = candidate / MANIFEST_NAME
     if direct.is_file():
         return direct
-    return candidate / "export_artifacts" / MANIFEST_NAME
+    return candidate / getattr(root, "profile", DEFAULT_PROFILE).directory("artifacts") / MANIFEST_NAME
 
 
 def family_of(artifact: str) -> str:

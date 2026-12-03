@@ -61,7 +61,20 @@ def top_level_import_roots(path: Path) -> set:
     return roots
 
 
-PROJECT_IDENTIFIERS = ("neuro_symbolic", "lingologos_orchestrator", "asic_chip")
+PROJECT_IDENTIFIERS = (
+    "neuro_symbolic",
+    "lingologos_orchestrator",
+    "asic_chip",
+    "export_artifacts",
+    "obj_dir_tb",
+    "lint-topology",
+    "sim-topology",
+    "sim-tb",
+    "DynamicGrammarIta",
+    "grammar.json",
+    "grammar.yaml",
+    "synthesize.py",
+)
 PROFILE_MODULE = GUI / "model" / "profile.py"
 
 

@@ -248,7 +248,7 @@ def probe_verilator(root: Path) -> ToolPlan:
     profile = load_profile(root)
     found = shutil.which("verilator")
     if sys.platform.startswith("win"):
-        hint = f"make -f {profile.makefile} sim-topology" if profile.has_makefile else "run the simulation from that shell"
+        hint = f"make -f {profile.makefile} {profile.build_target('simulate')}" if profile.has_makefile else "run the simulation from that shell"
         return ToolPlan(
             label="Verilator simulation",
             program="verilator",
@@ -315,7 +315,7 @@ def build_verilator_plan(root: Path, source: Path, top_module: str = "") -> Tool
     if not probe.available:
         return probe
     profile = load_profile(root)
-    objdir = root / (profile.verilator_objdir or "obj_dir_tb")
+    objdir = root / profile.objdir()
     args = ["--binary", "--timing", "-Mdir", str(objdir)]
     if top_module:
         args += ["--top-module", top_module]

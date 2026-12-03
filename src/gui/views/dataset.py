@@ -36,7 +36,6 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QStyledItemDelegate,
     QTableView,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -54,7 +53,8 @@ from gui.model.dataset import (
 )
 
 from .. import theme, widgets
-from ..paths import Workspace, open_workspace
+from ..paths import Workspace
+from .base import PanelBase
 
 PAGE_SIZES = (10, 25, 50, 100, 250, 1000)
 INDEX_COLUMN = 0
@@ -199,16 +199,14 @@ class MultilineDelegate(QStyledItemDelegate):
 # ---------------------------------------------------------------------------
 # Panel
 # ---------------------------------------------------------------------------
-class DatasetPanel(QWidget):
+class DatasetPanel(PanelBase):
     """Dataset module: file list, paginated table, record editor, save round trip."""
 
     record_requested = pyqtSignal(object)
 
     def __init__(self, workspace: Optional[Workspace] = None, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self.workspace = workspace or open_workspace(Path.cwd())
+        super().__init__(workspace, parent)
         self.document: Optional[DatasetDocument] = None
-        self.console: Optional[widgets.LogConsole] = None
         self._loading_detail = False
         self._page = 0
         self._matches: List[int] = []
@@ -216,9 +214,7 @@ class DatasetPanel(QWidget):
 
     # --- layout --------------------------------------------------------------
     def _build(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(8, 8, 8, 8)
-        root.addLayout(self._file_row())
+        self.root.addLayout(self._file_row())
 
         self.model = RecordTableModel(self)
         self.table = QTableView()
@@ -237,22 +233,21 @@ class DatasetPanel(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.selectionModel().currentChanged.connect(self._row_changed)
         self.model.dataChanged.connect(lambda *_: self._update_chips())
-        root.addWidget(self.table, 3)
+        self.root.addWidget(self.table, 3)
 
-        root.addLayout(self._page_row())
-        widgets.share_column(root, self._editor_card(), 2)
+        self.root.addLayout(self._page_row())
+        widgets.share_column(self.root, self._editor_card(), 2)
 
         self.chip_records = widgets.Chip("records -")
         self.chip_page = widgets.Chip("page -")
         self.chip_format = widgets.Chip("format -")
         self.chip_edit = widgets.Chip("no edits")
-        bar = widgets.ToolRow()
-        for chip in (self.chip_records, self.chip_page, self.chip_format, self.chip_edit):
-            bar.add(chip)
-        bar.add_spacer()
-        self.status = widgets.Chip("idle")
-        bar.add(self.status)
-        root.addWidget(bar)
+        self.root.addWidget(
+            self.chip_strip(
+                (self.chip_records, self.chip_page, self.chip_format, self.chip_edit),
+                status_text="idle",
+            )
+        )
 
         shortcut = QShortcut(QKeySequence.StandardKey.Save, self)
         shortcut.activated.connect(self._save)
@@ -350,13 +345,6 @@ class DatasetPanel(QWidget):
         return editor
 
     # --- console and refresh -------------------------------------------------
-    def attach_console(self, console: widgets.LogConsole) -> None:
-        self.console = console
-
-    def _say(self, message: str, level: str = "info") -> None:
-        if self.console is not None:
-            self.console.log(message, level)
-
     def refresh(self, scan: Any = None) -> None:
         """Rebuild the recent-files list from a workspace scan."""
         source = scan if isinstance(scan, dict) else self.workspace.scan
@@ -625,10 +613,6 @@ class DatasetPanel(QWidget):
             if prompt and (prompt in needle or needle in prompt):
                 self._say(f"stream event touches record {record.index}: {prompt[:60]}")
                 return
-
-    def stop_worker(self) -> None:
-        """Nothing runs in the background here: reading a payload file is synchronous."""
-        return None
 
 
 def shape_of(record: DatasetRecord) -> str:

@@ -184,6 +184,7 @@ def test_the_hardware_module_projects_its_board_on_the_canvas_with_its_button(sh
     assert "projected" in shell.console.toPlainText()
 
 
+@pytest.mark.slow
 def test_the_mask_button_in_the_source_module_lands_on_the_schematic(shell, qapp):
     testbenches = [path for path in role_paths(shell, "testbench") if load_sv(path).masks]
     if not testbenches:
@@ -242,6 +243,7 @@ def test_the_console_names_the_workspace_profile_in_force(shell):
     assert "workspace profile" in shell.console.toPlainText()
 
 
+@pytest.mark.slow
 def test_a_selected_dataset_record_becomes_a_node_on_the_canvas(shell, qapp):
     datasets = role_paths(shell, "dataset")
     assert datasets
@@ -283,6 +285,7 @@ def test_a_replayed_transcript_reaches_the_other_four_modules(shell, qapp):
     assert shell.tabs.count() == 5
 
 
+@pytest.mark.slow
 def test_a_dropped_file_is_routed_to_the_module_that_understands_it(shell, qapp):
     expectations = [
         ("topology", "canvas"),
@@ -314,6 +317,7 @@ def test_suffix_fallback_routing_works_for_files_the_scan_never_saw(shell):
 
 
 # --------------------------------------------------------------------------- painting
+@pytest.mark.slow
 def test_every_module_paints_itself_without_needing_a_web_view(shell, qapp):
     painted = []
     for index in range(shell.tabs.count()):
@@ -517,6 +521,7 @@ def test_the_shell_rescans_when_a_module_finished_an_export(shell, qapp):
     assert pump(qapp, until=lambda: shell.scan_worker is None)
 
 
+@pytest.mark.slow
 def test_the_shell_routes_its_export_actions_to_the_hardware_module(qapp, monkeypatch):
     window = WorkbenchWindow(open_workspace(REPO_ROOT))
     try:
@@ -562,6 +567,7 @@ def test_a_die_document_reaches_the_board_viewer_from_the_picker(shell):
 
 
 # --------------------------------------------------------------------------- shutdown
+@pytest.mark.slow
 def test_closing_the_shell_stops_every_worker_of_every_module(qapp):
     window = WorkbenchWindow(open_workspace(REPO_ROOT))
     stopped = []
@@ -593,6 +599,7 @@ class StoppingProbe:
         self.asked.append("stop")
 
 
+@pytest.mark.slow
 def test_the_close_path_asks_the_scan_thread_to_stop_instead_of_dropping_it(qapp):
     """The window owns its scan, so closing it is the place that has to interrupt it."""
     window = WorkbenchWindow(open_workspace(REPO_ROOT))

@@ -48,7 +48,8 @@ from gui.model.topology import TopologyGraph, load_graph_file
 from gui.workers import SessionRunner, TranscriptReplayer, python_path_entries, verdict_of_line
 
 from .. import theme, widgets
-from ..paths import Workspace, open_workspace
+from ..paths import Workspace
+from .base import PanelBase
 
 TRANSCRIPT_SUFFIXES = (".json",)
 TRANSCRIPT_ROLES = ("transcript",)
@@ -153,7 +154,7 @@ class StreamTable(QTreeWidget):
 # ---------------------------------------------------------------------------
 # Panel
 # ---------------------------------------------------------------------------
-class OrchestratorPanel(QWidget):
+class OrchestratorPanel(PanelBase):
     """The Lllayer module: replay recorded sessions, run live ones, assign models per node."""
 
     stream_event = pyqtSignal(object)
@@ -161,9 +162,7 @@ class OrchestratorPanel(QWidget):
     topology_requested = pyqtSignal(str)
 
     def __init__(self, workspace: Optional[Workspace] = None, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self.workspace = workspace or open_workspace(Path.cwd())
-        self.console: Optional[widgets.LogConsole] = None
+        super().__init__(workspace, parent)
         self.transcript_path: Optional[Path] = None
         self.profiles: List[Dict[str, str]] = []
         self.assignments: Dict[str, str] = {}
@@ -179,9 +178,7 @@ class OrchestratorPanel(QWidget):
 
     # --- layout --------------------------------------------------------------
     def _build(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(8, 8, 8, 8)
-        root.addLayout(self._source_row())
+        self.root.addLayout(self._source_row())
 
         splitter = QSplitter(Qt.Orientation.Vertical)
         left = QWidget()
@@ -202,7 +199,7 @@ class OrchestratorPanel(QWidget):
         splitter.addWidget(side)
         splitter.setStretchFactor(0, 5)
         splitter.setStretchFactor(1, 2)
-        root.addWidget(splitter, 1)
+        self.root.addWidget(splitter, 1)
 
         self.chip_state = widgets.Chip("replay idle")
         self.chip_events = widgets.Chip("events -")
@@ -211,12 +208,20 @@ class OrchestratorPanel(QWidget):
         self.chip_verdicts = widgets.Chip("solver verdicts -")
         self.chip_nodes = widgets.Chip("nodes -")
         self.chip_session = widgets.Chip("session idle")
-        bar = widgets.ToolRow()
-        for chip in (self.chip_state, self.chip_events, self.chip_turns, self.chip_channels, self.chip_verdicts, self.chip_nodes, self.chip_session):
-            bar.add(chip)
-        bar.add_spacer()
-        bar.add_label("every event lands in the stream table; solver and fault lines also reach the log console")
-        root.addWidget(bar)
+        self.root.addWidget(
+            self.chip_strip(
+                (
+                    self.chip_state,
+                    self.chip_events,
+                    self.chip_turns,
+                    self.chip_channels,
+                    self.chip_verdicts,
+                    self.chip_nodes,
+                    self.chip_session,
+                ),
+                note="every event lands in the stream table; solver and fault lines also reach the log console",
+            )
+        )
 
     def _source_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -392,13 +397,6 @@ class OrchestratorPanel(QWidget):
         self.stream.itemDoubleClicked.connect(self._stream_inspected)
 
     # --- console and refresh -------------------------------------------------
-    def attach_console(self, console: widgets.LogConsole) -> None:
-        self.console = console
-
-    def _say(self, message: str, level: str = "info") -> None:
-        if self.console is not None:
-            self.console.log(message, level)
-
     def refresh(self, scan: Any = None) -> None:
         """Take transcripts and topologies from the workspace scan, then offer them."""
         source = scan if isinstance(scan, dict) else self.workspace.scan

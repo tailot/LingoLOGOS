@@ -70,6 +70,17 @@ DEFAULT_MAKE_TARGETS: Dict[str, str] = {
     "export": "Regenerate the hardware export artifacts",
 }
 
+# The interface offers three build steps as buttons and names them only by role: which
+# make target fills each role is profile data, held here and nowhere else in the package.
+BUILD_ROLES: Dict[str, str] = {
+    "lint": "lint-topology",
+    "simulate": "sim-topology",
+    "testbench": "sim-tb",
+}
+
+# Object directory a direct Verilator run falls back to when the profile names none.
+FALLBACK_VERILATOR_OBJDIR = "obj_dir_tb"
+
 _TEXT_KEYS: Tuple[str, ...] = (
     "name",
     "session_module",
@@ -109,6 +120,14 @@ class Profile:
     def directory(self, key: str) -> str:
         """Relative folder for a profile key, falling back to the built in default."""
         return self.directories.get(key) or DEFAULT_DIRECTORIES.get(key, "")
+
+    def build_target(self, role: str) -> str:
+        """Make target this workspace runs for one role of its build, by profile data."""
+        return BUILD_ROLES.get(role, "")
+
+    def objdir(self) -> str:
+        """Object directory of a direct Verilator run: the profile value, or the default."""
+        return self.verilator_objdir or FALLBACK_VERILATOR_OBJDIR
 
     @property
     def has_session(self) -> bool:
@@ -239,11 +258,13 @@ def is_workspace_root(candidate: Path) -> bool:
 
 
 __all__ = [
+    "BUILD_ROLES",
     "DEFAULT_DIRECTORIES",
     "DEFAULT_MAKE_TARGETS",
     "DEFAULT_PROFILE",
     "DEFAULT_ROOT_MARKERS",
     "DIRECTORY_KEYS",
+    "FALLBACK_VERILATOR_OBJDIR",
     "PROFILE_FILE",
     "Profile",
     "is_workspace_root",

@@ -195,7 +195,7 @@ class WorkbenchWindow(QMainWindow):
         run.triggered.connect(lambda: (self._focus("lllayer"), self.orchestrator.play_stream()))
         bar.addAction(run)
         self.action_export_tool = QAction(theme.standard_icon(self.style(), "save"), "Export artifacts", self)
-        self.action_export_tool.setToolTip("write the fabrication and board artifacts under export_artifacts")
+        self.action_export_tool.setToolTip(f"write the fabrication and board artifacts under {self.workspace.artifacts_dir.name}")
         self.action_export_tool.triggered.connect(lambda _checked=False: self._export_route(False))
         bar.addAction(self.action_export_tool)
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, bar)
