@@ -10,6 +10,11 @@ delimited JSON: a handshake line when the process is up, then one request line a
 per turn. The process is restarted transparently when it dies or when the specification files it
 reads change on disk, and it is always shut down, both by :meth:`NodeProcessRunner.close` and by an
 exit hook, so a session never leaves orphan child processes behind.
+
+Node scripts that predate resident mode, which is every node folder shipped by the datasets, never
+announce the handshake line. The runner detects the silence and falls back to the single shot
+contract those scripts were written to: one short lived process per turn, the envelope on stdin
+until end of input and the reply envelope on stdout.
 """
 
 import os
@@ -46,9 +51,19 @@ class NodeHandshakeError(OrchestratorError):
 
 
 #: Line protocol a resident node must announce in its handshake line. A node script that predates
-#: resident mode is refused with an explicit error instead of being fed requests it cannot answer.
+#: resident mode stays silent, and the runner answers it with one process per turn instead.
 SERVE_PROTOCOL_VERSION = "lllayer-serve-v1"
 SERVE_FLAG = "--serve"
+
+#: Grace given to a process to announce the protocol before the runner decides the node script
+#: predates resident mode. The wrapper emits its handshake as soon as the interpreter is up, so
+#: the grace only has to cover the start-up of a compatible node, never the work of a turn.
+HANDSHAKE_GRACE_SECONDS = 5.0
+
+#: Decision on whether a program speaks the resident protocol, kept per command line. The node
+#: folders of the datasets use one launcher for every node of a topology, so a single probe per
+#: program settles the whole session and no node pays the grace twice.
+_serve_support_cache: Dict[str, bool] = {}
 
 #: Specification files that make a resident node stale when they change on disk. A node reads its
 #: seed payload and its pre-recorded turn payloads from the node folder, and the orchestrator reads
@@ -134,6 +149,9 @@ class NodeProcessRunner:
         self._stderr_chunks: List[str] = []
         self._spec_fingerprint: Optional[Tuple[Tuple[str, int, int], ...]] = None
         self._closed = False
+        # True once the probe showed the node script predates resident mode: the runner then
+        # answers every turn with one short lived process instead of holding one resident.
+        self._legacy = False
 
     @property
     def resolved_node_dir(self) -> Path:
@@ -180,8 +198,8 @@ class NodeProcessRunner:
         env["PYTHONIOENCODING"] = "utf-8"
         return env
 
-    def _serve_command(self) -> List[str]:
-        """Builds the command line of the resident node process."""
+    def _node_command(self, serve: bool) -> List[str]:
+        """Builds the command line of the node process, with or without the resident flag."""
         cmd = list(self.command_path)
         cmd.extend([
             "--node-id", self.node_id,
@@ -190,11 +208,16 @@ class NodeProcessRunner:
             "--hardware-node-id", str(self.hardware_node_id),
             "--probe-peers", str(self.probe_peers),
             "--dataset-id", str(self.dataset_id),
-            SERVE_FLAG,
         ])
+        if serve:
+            cmd.append(SERVE_FLAG)
         if self.topology_ctrl_reg:
             cmd.extend(["--topology-ctrl-reg", str(self.topology_ctrl_reg)])
         return cmd
+
+    def _serve_command(self) -> List[str]:
+        """Builds the command line of the resident node process."""
+        return self._node_command(serve=True)
 
     def _spec_fingerprint_of(self, node_dir: Path) -> Tuple[Tuple[str, int, int], ...]:
         """Name, size and modification time of the specification files the node reads.
@@ -251,6 +274,10 @@ class NodeProcessRunner:
 
     def _start_process(self) -> None:
         """Starts one resident node process and waits for its handshake line."""
+        key = " ".join(self.command_path)
+        if _serve_support_cache.get(key) is False:
+            self._legacy = True
+            return
         cmd = self._serve_command()
         try:
             process = subprocess.Popen(
@@ -295,22 +322,30 @@ class NodeProcessRunner:
             if self not in _live_runners:
                 _live_runners.append(self)
 
-        # Startup handshake: a process that does not announce the protocol is refused before any
-        # request reaches it, so an incompatible node script fails with a readable message.
-        handshake = self._await_message(self.timeout_seconds)
-        if handshake is None or handshake.get("type") != "handshake":
-            detail = "no handshake line" if handshake is None else f"unexpected first line {handshake}"
-            self._kill_process()
-            raise NodeHandshakeError(
-                f"Resident node '{self.node_id}' did not announce protocol {SERVE_PROTOCOL_VERSION}: {detail}."
-            )
-        if handshake.get("protocol") != SERVE_PROTOCOL_VERSION:
-            detail = handshake.get("protocol")
-            self._kill_process()
-            raise NodeHandshakeError(
-                f"Resident node '{self.node_id}' announced protocol {detail!r}, expected "
-                f"{SERVE_PROTOCOL_VERSION!r}."
-            )
+        # Startup handshake: a process that announces the protocol is kept resident. A process
+        # that stays silent, or that dies before announcing anything, is a node script predating
+        # resident mode: those read one envelope on stdin until end of input and answer once on
+        # stdout, so the runner releases the probe and serves such a node with one process per
+        # turn. A script that announces a different protocol version stays a hard error, because
+        # that is a mismatch a fallback cannot paper over.
+        handshake: Optional[dict] = None
+        try:
+            handshake = self._replies.get(timeout=HANDSHAKE_GRACE_SECONDS)
+        except queue.Empty:
+            pass
+        if isinstance(handshake, dict) and handshake.get("type") == "handshake":
+            if handshake.get("protocol") != SERVE_PROTOCOL_VERSION:
+                detail = handshake.get("protocol")
+                self._kill_process()
+                raise NodeHandshakeError(
+                    f"Resident node '{self.node_id}' announced protocol {detail!r}, expected "
+                    f"{SERVE_PROTOCOL_VERSION!r}."
+                )
+            _serve_support_cache[key] = True
+            return
+        self._kill_process()
+        self._legacy = True
+        _serve_support_cache[key] = False
 
     def _await_message(self, deadline_seconds: float) -> Optional[dict]:
         """Reads one protocol message from the reply queue, or None when the node has ended."""
@@ -459,11 +494,62 @@ class NodeProcessRunner:
                 )
             # A stray handshake or any other line is skipped, the reply is still on its way.
 
+    def _run_single_shot(self, envelope: dict) -> dict:
+        """Answers one turn with one short lived process, the contract node scripts predating
+        resident mode were written to: the envelope arrives as JSON on stdin, the input stream is
+        closed so the node sees the end of its request, and the reply envelope is the JSON object
+        the process prints on stdout before it ends.
+        """
+        cmd = self._node_command(serve=False)
+        try:
+            process = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=str(self.workspace_dir),
+                env=self._child_environment(),
+            )
+        except Exception as exc:
+            raise OrchestratorError(
+                f"Failed to spawn process for node '{self.node_id}' with command {cmd}: {exc}"
+            ) from exc
+        try:
+            stdout, stderr = process.communicate(
+                input=json.dumps(envelope), timeout=self.timeout_seconds
+            )
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise OrchestratorError(
+                f"Node '{self.node_id}' did not answer within {self.timeout_seconds} seconds; "
+                "its process was terminated."
+            ) from None
+        text = stdout.strip()
+        start = text.find("{")
+        if start >= 0:
+            try:
+                payload, _ = json.JSONDecoder().raw_decode(text[start:])
+            except json.JSONDecodeError:
+                payload = None
+            if isinstance(payload, dict):
+                return payload
+        raise ProcessExecutionError(
+            node_id=self.node_id,
+            exit_code=process.returncode,
+            stderr=stderr,
+            stdout=stdout,
+        )
+
     def execute_turn(self, input_envelope: Envelope) -> Envelope:
         """Executes one turn on the resident node process passing the envelope as one request line.
 
         A process that died between two turns is started again and the request is retried once, so
-        the caller sees the same envelope it would have seen from a healthy node.
+        the caller sees the same envelope it would have seen from a healthy node. A node script
+        that predates the resident protocol is answered by :meth:`_run_single_shot` instead.
         """
         if self._closed:
             raise OrchestratorError(
@@ -476,6 +562,8 @@ class NodeProcessRunner:
             while True:
                 attempts += 1
                 self._ensure_process()
+                if self._legacy:
+                    return Envelope.from_dict(self._run_single_shot(request["envelope"]))
                 try:
                     message = self._transceive(request)
                 except _NodeProcessGone:

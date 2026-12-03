@@ -972,6 +972,20 @@ fingerprint of the node folder, so an edited ontology is never served by a stale
 is deterministic: the runner asks the node to leave through the protocol, escalates to terminate
 and then kill for a process that ignores the request, and releases the streams and its reader
 threads; `close` and `atexit` keep a registry of live runners so no child outlives the session.
+
+Not every node script speaks that protocol, and none has to: the node folders shipped by the
+dataset tracks predate resident mode and implement the older contract of one request per process.
+The runner detects them at start-up instead of refusing them. It starts the probe process with the
+resident flag and waits `HANDSHAKE_GRACE_SECONDS` for the handshake line; a wrapper emits it as
+soon as its interpreter is up, so the grace covers interpreter start-up only, never the work of a
+turn. Silence, or a death before the handshake, switches the runner to the single shot contract for
+that node: one short lived process per turn, the envelope written as JSON on stdin, stdin closed
+so the node sees the end of its request, and the reply envelope parsed from the JSON object on
+stdout. A non-zero exit or unparseable stdout becomes a `ProcessExecutionError` with the captured
+streams. The decision is cached per command line, because a track topology runs one launcher for
+every node of its folder, so one probe settles the whole session. A process that announces a
+different protocol version is a genuine mismatch and stays a `NodeHandshakeError`; only silence
+falls back.
 The Z3 verifier reuses one solver per ontology session instead of rebuilding every assertion of
 the theory on each turn, refreshing only the per turn assertions of section 13.3; a reused session
 reports the verdicts the from scratch path reports, including the broken ontology error, and the
