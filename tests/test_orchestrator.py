@@ -359,16 +359,25 @@ def _turn_request(node_id: str, turn: int) -> Envelope:
 def _pid_is_running(pid: int) -> bool:
     """Reports whether the operating system still knows a process with this PID.
 
-    The parent has already waited for its child, so a released child is gone from the process
-    table of Windows and tasklist no longer lists the PID.
+    The parent has already waited for its child, so a released child is gone from the
+    process table. On Windows tasklist is the process table query; on POSIX a signal
+    zero tells whether the PID is alive, and the released child is not.
     """
-    listing = subprocess.run(
-        ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout
-    return str(pid) in listing
+    if os.name == "nt":
+        listing = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout
+        return str(pid) in listing
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def test_resident_node_process_serves_two_sequential_requests(tmp_path):
