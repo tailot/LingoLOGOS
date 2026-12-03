@@ -1,5 +1,11 @@
-# One source for the dependency set: this installs the project itself together with
-# its dev, gui and publish extras. Every pin lives in pyproject.toml and is not
-# repeated here, so the two files cannot drift apart. The GUI toolkit stays inside
-# the optional gui extra, as the workbench isolation rule requires.
--e .[dev,gui,publish]
+# One source for the pins: pyproject.toml. This file installs the project itself
+# with the dev and publish extras. Recorded here for the reader of this file:
+# the dev extra carries tomli>=2.0.0; python_version < "3.11", so only the 3.10
+# interpreter installs it (tomllib is standard library from 3.11 on).
+-e .[dev,publish]
+
+# The desktop workbench of section 16 is the optional layer, and the GUI toolkit
+# PyQt6 stays inside the gui extra of pyproject.toml exactly as the isolation
+# rule requires: install it explicitly with "pip install -e \".[gui]\"" when you
+# want the workbench; the engine, the trainer and the orchestrator never pull
+# Qt in, and neither does the line above.
