@@ -148,12 +148,19 @@ class ChatLog:
         self.exchanges = [item for item in items if isinstance(item, dict)]
         return self.exchanges
 
-    def record(self, dataset: str, question: str, answer: str, state: str = "") -> Dict[str, str]:
-        """Append one exchange, trim to the bound, and save at once."""
+    def record(
+        self, dataset: str, question: str, answer: str, state: str = "", params: str = ""
+    ) -> Dict[str, str]:
+        """Append one exchange, trim to the bound, and save at once.
+
+        ``params`` keeps the extra arguments the question ran with, so a re-read
+        conversation also says how each answer was produced.
+        """
         exchange = {
             "dataset": str(dataset),
             "stamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "question": str(question),
+            "params": str(params),
             "answer": str(answer),
             "state": str(state),
         }

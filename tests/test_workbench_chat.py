@@ -114,7 +114,7 @@ def test_the_answer_line_is_read_defensively_from_the_record():
 def test_the_conversation_is_saved_at_once_and_read_back_whole(tmp_path):
     log = ChatLog(tmp_path / "chat" / "conversations.json")
     log.load()
-    log.record("alpha", "what is five?", "five", "ANSWERED")
+    log.record("alpha", "what is five?", "five", "ANSWERED", "--lang it")
     again = ChatLog(tmp_path / "chat" / "conversations.json")
     again.load()
     assert again.problems == ()
@@ -124,6 +124,7 @@ def test_the_conversation_is_saved_at_once_and_read_back_whole(tmp_path):
     assert exchange["question"] == "what is five?"
     assert exchange["answer"] == "five"
     assert exchange["state"] == "ANSWERED"
+    assert exchange["params"] == "--lang it"
     assert exchange["stamp"]
 
 
@@ -155,6 +156,17 @@ def test_the_history_of_a_workspace_lives_in_its_runtime_folder(workspace):
     assert "chat" in log.path.parts
 
 
+def test_a_saved_conversation_is_never_scanned_as_a_transcript(workspace):
+    from gui.paths import open_workspace
+
+    log = ChatLog.for_workspace(workspace)
+    log.load()
+    log.record("alpha", "what is five?", "five", "ANSWERED")
+    scan = open_workspace(workspace).scan
+    paths = [artifact.path for artifact in scan.get("transcript", [])]
+    assert log.path not in paths, "a saved chat is not a session transcript"
+
+
 # ------------------------------------------------------------------------- query worker
 def test_the_plan_runs_the_tool_as_an_argument_of_the_workbench_interpreter(workspace):
     tool = discover_query_tools(workspace)[0]
@@ -163,6 +175,34 @@ def test_the_plan_runs_the_tool_as_an_argument_of_the_workbench_interpreter(work
     assert plan.args == [str(tool.script), "what is five?", DEFAULT_QUERY_JSON_FLAG]
     assert plan.cwd == str(workspace)
     assert plan.env["PYTHONPATH"].startswith(str(workspace / "src"))
+
+
+def test_extra_arguments_go_before_the_question_which_stays_positional(workspace):
+    tool = discover_query_tools(workspace)[0]
+    plan = build_query_plan(workspace, tool.script, "what is five?", ["--lang", "it", "--max", "5"])
+    assert plan.args == [
+        str(tool.script),
+        "--lang",
+        "it",
+        "--max",
+        "5",
+        "what is five?",
+        DEFAULT_QUERY_JSON_FLAG,
+    ]
+
+
+def test_a_stub_tool_receives_the_extra_arguments(workspace):
+    script = make_tool(
+        workspace,
+        "import sys\n"
+        "print('|'.join(sys.argv[1:]))\n"
+        "sys.exit(0)\n",
+    )
+    plan = build_query_plan(workspace, script, "hi", ["--lang", "it"])
+    worker = QueryWorker(plan, 60.0)
+    received = capture(worker)
+    assert wait_for(worker)
+    assert received["answered"] == "--lang|it|hi|--json"
 
 
 STUB_ANSWER = (

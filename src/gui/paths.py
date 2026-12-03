@@ -39,7 +39,9 @@ SCRIPT_SUFFIXES = (".py",)
 
 # Directory names the artifact walk never enters: environments, caches and the git
 # store hold material the workbench has no role for, and reading them is pure cost.
-SKIP_DIR_NAMES = ("site-packages", "__pycache__", ".git")
+# The chat folder is the workbench own history under the runtime state: a saved
+# conversation is JSON but it is not a session transcript, so the walk never enters it.
+SKIP_DIR_NAMES = ("site-packages", "__pycache__", ".git", "chat")
 SKIP_DIR_PREFIXES = (".venv",)
 
 

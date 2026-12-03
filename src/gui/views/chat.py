@@ -16,6 +16,7 @@ or knows a module of the project.
 from __future__ import annotations
 
 import html
+import shlex
 from typing import Any, List, Optional
 
 from PyQt6.QtWidgets import (
@@ -50,6 +51,7 @@ class ChatPanel(PanelBase):
         self._worker_active = False
         self._pending_dataset = ""
         self._pending_question = ""
+        self._pending_params = ""
         self.claim_workers("query_worker")
         self._build()
         self.log.load()
@@ -91,6 +93,14 @@ class ChatPanel(PanelBase):
         self.button_stop.setEnabled(False)
         ask.add(self.button_stop)
         self.root.addWidget(ask)
+
+        options = widgets.ToolRow()
+        options.add_label("Extra arguments")
+        self.entry_params = QLineEdit()
+        self.entry_params.setObjectName("ChatParams")
+        self.entry_params.setPlaceholderText("optional flags for the tool, for example --lang it --max 5")
+        options.add(self.entry_params)
+        self.root.addWidget(options)
 
         self.chip_tools = widgets.Chip("no tools")
         self.chip_saved = widgets.Chip("chat not saved")
@@ -149,11 +159,17 @@ class ChatPanel(PanelBase):
         question = self.entry.text().strip()
         if not question:
             return
+        params = self.entry_params.text().strip()
+        try:
+            extra = shlex.split(params) if params else []
+        except ValueError as exc:
+            self._say(f"the extra arguments are unbalanced: {exc}", "warn")
+            return
         timeout = 180.0
         profile = self.workspace.profile
         if profile is not None:
             timeout = float(profile.query_timeout_seconds or 180)
-        plan = build_query_plan(self.workspace.root, tool.script, question)
+        plan = build_query_plan(self.workspace.root, tool.script, question, extra)
         worker = QueryWorker(plan, timeout)
         worker.answered.connect(self._on_answer)
         worker.failed.connect(self._on_failure)
@@ -162,7 +178,8 @@ class ChatPanel(PanelBase):
         self._worker_active = True
         self._pending_dataset = tool.name
         self._pending_question = question
-        self._append("question", f"{tool.name}: {question}")
+        self._pending_params = params
+        self._append("question", f"{tool.name}: {question}" + (f"  ({params})" if params else ""))
         self._say(f"asking {self.workspace.relative(tool.script)}: {question}")
         if self.status is not None:
             self.status.setText("running")
@@ -192,7 +209,8 @@ class ChatPanel(PanelBase):
             self._say("the tool answered without a machine readable record", "warn")
         dataset = getattr(self, "_pending_dataset", "") or self.combo.currentText()
         question = getattr(self, "_pending_question", "")
-        self.log.record(dataset, question, body, state)
+        params = getattr(self, "_pending_params", "")
+        self.log.record(dataset, question, body, state, params)
         self._saved_note()
 
     def _on_failure(self, message: str) -> None:
@@ -218,10 +236,12 @@ class ChatPanel(PanelBase):
             dataset = html.escape(str(exchange.get("dataset", "")))
             stamp = html.escape(str(exchange.get("stamp", "")))
             question = html.escape(str(exchange.get("question", "")))
+            params = str(exchange.get("params", ""))
             answer = html.escape(str(exchange.get("answer", "")))
             state = str(exchange.get("state", ""))
             note = f' <span style="color:#666">[{html.escape(state)}]</span>' if state else ""
-            self.view.append(f'<p><strong style="color:#2b6cb0">{stamp} - {dataset}: {question}</strong></p>')
+            tail = f' <span style="color:#888">({html.escape(params)})</span>' if params else ""
+            self.view.append(f'<p><strong style="color:#2b6cb0">{stamp} - {dataset}: {question}{tail}</strong></p>')
             self.view.append(f'<p><span style="color:#22543d">{answer}</span>{note}</p>')
         self._saved_note()
 

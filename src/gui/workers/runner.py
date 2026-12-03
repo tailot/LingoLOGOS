@@ -31,6 +31,11 @@ _VERDICT = re.compile(r"(FINAL VERDICT|Verdict)\s*:\s*(PASS|FAIL)", re.IGNORECAS
 _ERRORISH = re.compile(r"(error|failed|exception|traceback|cannot|no such)", re.IGNORECASE)
 _WARNISH = re.compile(r"(warning|warn|deprecated)", re.IGNORECASE)
 
+# A workbench started without a console of its own must not spawn one for every program
+# it runs: on Windows that is one creation flag, and zero means "nothing to add" on the
+# platforms that have no consoles to hide.
+NO_WINDOW_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 # Values of the built in workspace profile, kept as module constants for callers that
 # want the defaults. Every function below reads the profile of the workspace it is
 # given instead, so a ``workbench.json`` at the root changes what these plans run.
@@ -378,6 +383,7 @@ class CommandWorker(QThread):
                 encoding="utf-8",
                 errors="replace",
                 bufsize=1,
+                creationflags=NO_WINDOW_FLAGS,
             )
         except OSError as exc:
             self.line_ready.emit(f"cannot start {plan.program}: {exc}", "error")

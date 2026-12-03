@@ -17,20 +17,26 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
 from gui.model.profile import load_profile
 
-from .runner import ToolPlan, python_path_for
+from .runner import NO_WINDOW_FLAGS, ToolPlan, python_path_for
 
 
-def build_query_plan(root: Path, script: Path, question: str) -> ToolPlan:
-    """Plan one chat question: the tool as an argument, never as an import."""
+def build_query_plan(
+    root: Path, script: Path, question: str, extra_args: Optional[List[str]] = None
+) -> ToolPlan:
+    """Plan one chat question: the tool as an argument, never as an import.
+
+    Extra arguments the user typed go before the question, so the tool reads them as
+    its own options and the question stays the one positional argument.
+    """
     root = Path(root)
     profile = load_profile(root)
-    args = [str(script), str(question)]
+    args = [str(script), *(extra_args or []), str(question)]
     if profile.query_json_flag:
         args.append(profile.query_json_flag)
     return ToolPlan(
@@ -73,6 +79,7 @@ class QueryWorker(QThread):
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                creationflags=NO_WINDOW_FLAGS,
             )
         except OSError as exc:
             self.failed.emit(f"cannot start {Path(plan.args[0]).name if plan.args else plan.program}: {exc}")
