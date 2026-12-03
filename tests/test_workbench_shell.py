@@ -8,7 +8,8 @@ offscreen platform so no window is ever shown. They cover:
   2. The background workspace scan fills every module and the chips, without freezing.
   3. Cross module routes: board to canvas, masks to the schematic, dataset record to a node,
      transcript events to the other four modules, dropped files to the right tab.
-  4. Every tab paints itself, and closing the shell stops every worker it started.
+  4. Every tab paints itself, and closing the shell stops every worker it started: the scan
+     is interrupted and waited for, and a module hands its own thread back before it goes.
   5. The artifact export of section 4: its buttons, the manifest it reads back, and the
      rescan it asks the shell for.
 """
@@ -34,7 +35,7 @@ from gui.model.topology import TopologyGraph
 from gui.paths import DATASET_SUFFIXES, HDL_SUFFIXES, Workspace, open_workspace
 from gui.views.hardware import HardwarePanel, SchematicView
 from gui.views.sv import SourcePanel
-from gui.window import DOCK_TITLE, ROLE_ROUTE, TAB_ORDER, WorkbenchWindow
+from gui.window import DOCK_TITLE, ROLE_ROUTE, SCAN_WAIT_MS, TAB_ORDER, WorkbenchWindow
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -577,6 +578,47 @@ def test_closing_the_shell_stops_every_worker_of_every_module(qapp):
     window.close()
     assert sorted(stopped) == sorted(window.panels)
     assert window.scan_worker is None
+
+
+class StoppingProbe:
+    """A stand in for a worker thread: it records what the close path asked of it."""
+
+    def __init__(self):
+        self.asked = []
+
+    def requestInterruption(self) -> None:  # noqa: N802 - Qt naming
+        self.asked.append("interrupt")
+
+    def stop(self) -> None:
+        self.asked.append("stop")
+
+
+def test_the_close_path_asks_the_scan_thread_to_stop_instead_of_dropping_it(qapp):
+    """The window owns its scan, so closing it is the place that has to interrupt it."""
+    window = WorkbenchWindow(open_workspace(REPO_ROOT))
+    assert pump(qapp, until=lambda: bool(window.scan) and window.scan_worker is None)
+    probe = StoppingProbe()
+    window.scan_worker = probe
+    window.close()
+    pump(qapp, timeout_ms=4000)
+    assert "interrupt" in probe.asked, "the window closed without asking its scan to stop"
+    assert 250 <= SCAN_WAIT_MS <= 10000, "the wait for a thread has to be bounded but not twitchy"
+
+
+def test_a_module_that_started_a_parse_hands_that_thread_back_to_the_closed_window(qapp):
+    """A module thread is parented to its module and waited for, never left to the process."""
+    window = WorkbenchWindow(open_workspace(REPO_ROOT))
+    assert pump(qapp, until=lambda: bool(window.scan) and window.scan_worker is None)
+    wanted = next(iter(role_paths(window, "hdl")), None)
+    if wanted is None:
+        pytest.skip("no source file in this checkout to parse")
+    assert window.source.load_path(wanted) is True
+    parser = window.source.parser
+    assert parser is not None
+    assert parser.parent() is window.source, "a worker with no owner is the hard abort waiting to happen"
+    window.close()
+    pump(qapp, timeout_ms=8000)
+    assert not parser.isRunning(), "the window closed while the parse thread was still running"
 
 
 def test_the_shell_survives_a_second_scan_while_one_is_running(shell, qapp):

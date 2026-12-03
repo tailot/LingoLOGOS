@@ -7,6 +7,8 @@ Covers:
   4. Make and Verilator command plans, on a simulated Linux host and on this Windows host.
   5. The plan table the diagnostics card renders, and the worker classes the panels drive.
   6. The artifact export plan: the script it runs, the runs it finds, and what blocks it.
+  7. The shutdown rule for the worker threads: interruption, quit, a bounded wait, and
+     termination only as the last resort, so no thread ever outlives the panel that owns it.
 """
 
 import os
@@ -16,7 +18,7 @@ from pathlib import Path
 import pytest
 from PyQt6.QtCore import QThread
 
-from gui.workers import runner
+from gui.workers import DEFAULT_WAIT_MS, runner, shutdown_thread, shutdown_threads
 from gui.workers.runner import (
     EXPORT_SCRIPT,
     MAKE_TARGETS,
@@ -276,3 +278,72 @@ def test_the_export_options_write_the_flags_in_the_order_the_script_expects():
     options = ExportOptions(dry_run=True, desktop=True, run="r1", runs_dir="d1")
     assert options.as_args() == ["--runs-dir", "d1", "--run", "r1", "--dry-run", "--allow-missing", "--desktop"]
     assert ExportOptions().as_args() == []
+
+
+# --------------------------------------------------------------------------- thread shutdown
+def wait_until(predicate, attempts: int = 400) -> bool:
+    """Poll for a state a thread has to reach, instead of trusting a fixed sleep."""
+    for _ in range(attempts):
+        if predicate():
+            return True
+        QThread.msleep(5)
+    return False
+
+
+class PatientWorker(QThread):
+    """A worker shaped like every worker here: it loops while nobody asked it to stop."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.loops = 0
+        self.came_back_on_its_own = False
+
+    def run(self) -> None:
+        while not self.isInterruptionRequested():
+            self.loops += 1
+            self.msleep(5)
+        self.came_back_on_its_own = True
+
+
+class DeafWorker(QThread):
+    """A worker that never looks at the request to stop, the case the bounded wait covers."""
+
+    def run(self) -> None:
+        self.msleep(30000)
+
+
+def test_a_worker_that_never_ran_needs_no_waiting():
+    assert shutdown_thread(None) is True, "nothing to bring back is a clean answer"
+    assert shutdown_thread(PatientWorker()) is True, "a thread that was never started is already home"
+
+
+def test_shutdown_asks_a_running_worker_to_stop_and_waits_for_its_return():
+    worker = PatientWorker()
+    worker.start()
+    assert wait_until(lambda: worker.loops > 0)
+    assert shutdown_thread(worker, 4000) is True
+    assert worker.came_back_on_its_own, "the worker saw the interruption and returned by itself"
+    assert not worker.isRunning()
+
+
+def test_a_worker_that_ignores_the_request_is_ended_rather_than_abandoned():
+    worker = DeafWorker()
+    worker.start()
+    assert wait_until(lambda: worker.isRunning())
+    assert shutdown_thread(worker, 120) is True, "a worker that will not come back is still accounted for"
+    assert not worker.isRunning()
+
+
+def test_the_group_helper_brings_every_worker_back_at_once():
+    first = PatientWorker()
+    second = PatientWorker()
+    first.start()
+    second.start()
+    assert wait_until(lambda: first.loops > 0 and second.loops > 0)
+    assert shutdown_threads([first, second], 4000) is None
+    assert not first.isRunning() and not second.isRunning()
+    assert shutdown_threads([None, first], 100) is None, "a worker that already came back counts as home"
+
+
+def test_the_default_wait_leaves_a_window_responsive_and_a_tool_time_to_finish():
+    assert 250 <= DEFAULT_WAIT_MS <= 10000

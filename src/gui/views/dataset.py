@@ -385,13 +385,20 @@ class DatasetPanel(QWidget):
             self.load_path(raw)
 
     # --- loading -------------------------------------------------------------
+    def _row_limit(self) -> Optional[int]:
+        """Row bound of the workspace profile, or ``None`` when it asks for no bound."""
+        profile = self.workspace.profile
+        bound = int(profile.dataset_row_limit) if profile is not None else 0
+        return bound if bound > 0 else None
+
     def load_path(self, raw: Any) -> bool:
         path = Path(str(raw))
         if not path.is_file():
             self._say(f"no payload file at {path}", "error")
             return False
+        bound = self._row_limit()
         try:
-            document = load_dataset(path)
+            document = load_dataset(path, limit=bound)
         except Exception as exc:  # a broken corpus file must stay readable as data
             self._say(f"payload load failed for {path.name}: {exc}", "error")
             return False
@@ -410,7 +417,11 @@ class DatasetPanel(QWidget):
             keys = ", ".join(sorted(document.schema())) or "none"
             self._say(f"no record carries the three trainer fields: the payload keys in this file are {keys}", "warn")
         if document.truncated_at is not None:
-            self._say(f"the loader stopped at record {document.truncated_at}: the rest stays on disk until you raise the limit", "warn")
+            self._say(
+                f"{stats['records']} rows loaded, the file is longer: the loader stopped at the row bound of {document.row_bound} "
+                "set by the workspace profile, the rest stays on disk until you raise dataset_max_rows",
+                "warn",
+            )
         self.status.setText("loaded")
         self.status.set_tone("pass")
         return True
@@ -582,7 +593,14 @@ class DatasetPanel(QWidget):
             self.chip_format.setText("format -")
             return
         stats = self.document.stats()
-        self.chip_records.setText(f"records {stats['records']}")
+        loaded = stats["records"]
+        bound = stats.get("row_bound")
+        if stats.get("continues_past_bound"):
+            self.chip_records.setText(f"{loaded} rows loaded, file longer than the bound of {bound}")
+            self.chip_records.set_tone("warn")
+        else:
+            self.chip_records.setText(f"records {loaded}")
+            self.chip_records.set_tone("")
         self.chip_page.setText(f"page {self._page + 1} of {self._page_count()}  shown {len(self._matches)}")
         self.chip_format.setText(f"format {self.document.format}")
         count = len(self.model.dirty)

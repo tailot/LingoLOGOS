@@ -29,8 +29,10 @@ from .runner import (
     verdict_of_line,
 )
 from .session import SessionRunner, TranscriptReplayer
+from .shutdown import DEFAULT_WAIT_MS, shutdown_thread, shutdown_threads
 
 __all__ = [
+    "DEFAULT_WAIT_MS",
     "MAKE_TARGETS",
     "CommandWorker",
     "ExportOptions",
@@ -50,5 +52,7 @@ __all__ = [
     "probe_verilator",
     "python_path_entries",
     "python_path_for",
+    "shutdown_thread",
+    "shutdown_threads",
     "verdict_of_line",
 ]

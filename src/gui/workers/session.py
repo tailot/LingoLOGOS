@@ -26,6 +26,7 @@ from gui.model.stream import (
 from gui.model.profile import PROFILE_FILE, load_profile
 
 from .runner import CommandWorker, ToolPlan, python_path_for, verdict_of_line
+from .shutdown import DEFAULT_WAIT_MS, shutdown_thread
 
 
 class TranscriptReplayer(QObject):
@@ -205,6 +206,10 @@ class SessionRunner(QObject):
         if self._worker is not None:
             self._worker.stop()
             self.state_changed.emit("stopping")
+
+    def wait_for_thread(self, wait_ms: int = DEFAULT_WAIT_MS) -> bool:
+        """Bring the session thread back, so the panel that owns it can be closed."""
+        return shutdown_thread(self._worker, wait_ms)
 
     def _on_line(self, line: str, level: str) -> None:
         self.text_arrived.emit(line, level)

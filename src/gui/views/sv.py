@@ -51,6 +51,7 @@ from ..workers import (
     build_make_plan,
     build_verilator_plan,
     probe_verilator,
+    shutdown_threads,
     verdict_of_line,
 )
 
@@ -422,7 +423,7 @@ class SourcePanel(QWidget):
         self.status.set_tone("warn")
         self._parse_serial += 1
         serial = self._parse_serial
-        worker = ParseWorker(load_sv, path)
+        worker = ParseWorker(load_sv, path, self)
         worker.parsed.connect(lambda analysis, serial=serial: self._parsed_if_current(serial, analysis))
         worker.failed.connect(lambda message, serial=serial: self._parse_failed(serial, path, message))
         self.parser = worker
@@ -587,7 +588,7 @@ class SourcePanel(QWidget):
         self.status.setText("running")
         self.status.set_tone("warn")
         self._say(f"starting {plan.label}: {plan.command_text}")
-        runner = CommandWorker(plan)
+        runner = CommandWorker(plan, self)
         runner.line_ready.connect(self._tool_line)
         runner.ended.connect(self._tool_finished)
         self.runner = runner
@@ -634,8 +635,8 @@ class SourcePanel(QWidget):
             self.chip_verdict.set_tone("pass" if "PASS" in str(verdict).upper() else "fail")
 
     def stop_worker(self) -> None:
-        if self.runner is not None and self.runner.isRunning():
-            self.runner.stop()
+        """Interrupt the parse and the tool run, and wait for both threads to come back."""
+        shutdown_threads((self.parser, self.runner))
 
 
 __all__ = ["LineNumberArea", "SourceCodeView", "SourcePanel", "SvHighlighter"]

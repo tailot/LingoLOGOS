@@ -37,7 +37,7 @@ from gui.paths import (
     Workspace,
     open_workspace,
 )
-from gui.workers import ScanWorker
+from gui.workers import ScanWorker, shutdown_thread
 
 from gui.views.canvas import CanvasPanel
 from gui.views.dataset import DatasetPanel
@@ -53,6 +53,9 @@ TAB_ORDER = (
     ("source", "SystemVerilog Source"),
 )
 DOCK_TITLE = "Execution and Verification Log"
+# How long the workspace scan may take to come back when the window is closing. A scan
+# that outlives the window would be destroyed mid run, which Qt answers with an abort.
+SCAN_WAIT_MS = 2000
 ROLE_ROUTE = {
     "topology": "canvas",
     "board": "hardware",
@@ -398,12 +401,11 @@ class WorkbenchWindow(QMainWindow):
 
     # --- teardown ------------------------------------------------------------
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        """Stop every worker this window owns and wait for its thread to come back."""
         for panel in self.panels.values():
             panel.stop_worker()
-        worker = self.scan_worker
-        if worker is not None and worker.isRunning():
-            worker.requestInterruption()
-            worker.wait(2000)
+        if not shutdown_thread(self.scan_worker, SCAN_WAIT_MS):
+            self.log("the workspace scan was still running when the window closed", "warn")
         event.accept()
 
 

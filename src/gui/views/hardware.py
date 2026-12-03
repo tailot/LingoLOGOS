@@ -55,6 +55,7 @@ from ..workers import (
     build_make_plan,
     export_note,
     probe_verilator,
+    shutdown_threads,
 )
 
 DIE_HUES = ("accent", "gf", "data", "smt", "pass", "warn")
@@ -80,6 +81,22 @@ REQUIRED_ROLES = ("board", "netlist", "def", "gds")
 # A board description reaches the schematic through two documents: the exported Verilog
 # wrapper, and the die document config/topology.json that the export itself reads.
 BOARD_SUFFIXES = tuple(widgets.HDL_SUFFIXES) + tuple(widgets.TOPOLOGY_SUFFIXES)
+
+_CELL_BRUSHES: Dict[str, QBrush] = {}
+
+
+def cell_brush(tone: str) -> QBrush:
+    """Shared foreground brush for a status tone of a list or tree row.
+
+    A panel fills a colour on every row it rebuilds, and a fresh QBrush per cell costs a
+    colour lookup and an allocation each time. The palette is fixed for the life of the
+    process, so one brush per palette key is enough and the pixels stay identical.
+    """
+    brush = _CELL_BRUSHES.get(tone)
+    if brush is None:
+        brush = QBrush(theme.color(tone))
+        _CELL_BRUSHES[tone] = brush
+    return brush
 
 
 # ---------------------------------------------------------------------------
@@ -488,20 +505,28 @@ class SchematicView(QWidget):
         painter.setPen(QPen(theme.color("text_dim")))
         label = "testbench mask" if forced else "routing mask"
         painter.drawText(QRectF(band.left(), band.top(), band.width(), label_h), Qt.AlignmentFlag.AlignLeft, _fit_text(font, label, band.width()))
+        # Built once for the whole band: one cell per routing slot would otherwise build a
+        # pen and a brush per cell on every repaint. QPainter copies what you hand it, so
+        # sharing these does not leak a style from one cell into the next.
+        pen_open = QPen(accent.darker(130), self._line_width(1.0))
+        brush_open = QBrush(accent)
+        pen_shut = QPen(theme.color("frame"), self._line_width(1.0))
+        brush_shut = QBrush(theme.color("window"))
+        pen_digit = QPen(theme.color("text_dim"))
         for slot, bit in enumerate(bits):
             x = band.left() + slot * (box + gap)
             if x + box > band.right():
                 break
             cell = QRectF(x, top, box, box)
             if bit:
-                painter.setPen(QPen(accent.darker(130), self._line_width(1.0)))
-                painter.setBrush(QBrush(accent))
+                painter.setPen(pen_open)
+                painter.setBrush(brush_open)
             else:
-                painter.setPen(QPen(theme.color("frame"), self._line_width(1.0)))
-                painter.setBrush(QBrush(theme.color("window")))
+                painter.setPen(pen_shut)
+                painter.setBrush(brush_shut)
             painter.drawRect(cell)
             if box >= 9.0:
-                painter.setPen(QPen(theme.color("text_dim")))
+                painter.setPen(pen_digit)
                 painter.drawText(cell, Qt.AlignmentFlag.AlignCenter, str(slot))
         return label_h + 2.0 + box + 6.0
 
@@ -888,7 +913,7 @@ class HardwarePanel(QWidget):
         missing = [role for role in REQUIRED_ROLES if not scan.get(role)]
         if missing:
             entry = QTreeWidgetItem(["missing", ", ".join(missing), "", ""])
-            entry.setForeground(1, QBrush(theme.color("fail")))
+            entry.setForeground(1, cell_brush("fail"))
             self.artifacts.addTopLevelItem(entry)
 
     def _fill_testbenches(self, scan: Dict[str, Any]) -> None:
@@ -1122,7 +1147,7 @@ class HardwarePanel(QWidget):
         for line, verdict in plan.verdicts:
             entry = QTreeWidgetItem(["verdict line", verdict, str(line)])
             tone = "fail" if "PASS" not in verdict.upper() else "pass"
-            entry.setForeground(1, QBrush(theme.color(tone)))
+            entry.setForeground(1, cell_brush(tone))
             verdicts.addChild(entry)
 
         instances = QTreeWidgetItem(["die instances in the testbench", f"{len(plan.die_instances)}", ""])
@@ -1181,7 +1206,7 @@ class HardwarePanel(QWidget):
         self.status.setText("running")
         self.status.set_tone("warn")
         self._say(f"starting {plan.label}: {plan.command_text}")
-        worker = CommandWorker(plan)
+        worker = CommandWorker(plan, self)
         worker.line_ready.connect(self._tool_line)
         worker.ended.connect(self._tool_finished)
         self.worker = worker
@@ -1236,7 +1261,7 @@ class HardwarePanel(QWidget):
             self.chip_export_gap.setText("no manifest")
             self.chip_export_gap.set_tone("warn")
             entry = QTreeWidgetItem(["manifest.json", "absent", "", "run the export to get one"])
-            entry.setForeground(1, QBrush(theme.color("warn")))
+            entry.setForeground(1, cell_brush("warn"))
             self.export_tree.addTopLevelItem(entry)
             return
         for group, entries in self.manifest.by_group().items():
@@ -1245,7 +1270,7 @@ class HardwarePanel(QWidget):
             self.export_tree.addTopLevelItem(group_item)
             for item in entries:
                 child = QTreeWidgetItem(item.as_row())
-                child.setForeground(1, QBrush(theme.color(item.tone)))
+                child.setForeground(1, cell_brush(item.tone))
                 group_item.addChild(child)
             group_item.setExpanded(present < len(entries))
         self.chip_export_run.setText(self.manifest.run_name())
@@ -1299,7 +1324,7 @@ class HardwarePanel(QWidget):
         self.status.setText("exporting")
         self.status.set_tone("warn")
         self._say(f"starting {plan.label}: {plan.command_text}")
-        worker = CommandWorker(plan)
+        worker = CommandWorker(plan, self)
         worker.line_ready.connect(self._export_line)
         worker.ended.connect(self._export_finished)
         self.export_worker = worker
@@ -1333,9 +1358,8 @@ class HardwarePanel(QWidget):
             self.schematic.update()
 
     def stop_worker(self) -> None:
-        for worker in (self.worker, self.export_worker):
-            if worker is not None and worker.isRunning():
-                worker.stop()
+        """Interrupt both runs this panel may have started and wait for their threads."""
+        shutdown_threads((self.worker, self.export_worker))
 
 
 def _mask_die_index(name: str, board: Optional[BoardDescriptor]) -> Optional[int]:

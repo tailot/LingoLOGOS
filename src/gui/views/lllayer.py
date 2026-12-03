@@ -836,9 +836,11 @@ class OrchestratorPanel(QWidget):
         del event
 
     def stop_worker(self) -> None:
+        """Stop the paced replay and the live session, then wait for the session thread."""
         self.replayer.stop()
         if self.runner.running:
             self.runner.stop()
+        self.runner.wait_for_thread()
 
 
 __all__ = ["OrchestratorPanel", "StreamTable", "transcript_summary_for"]

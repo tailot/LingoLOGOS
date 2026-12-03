@@ -40,6 +40,7 @@ from PyQt6.QtGui import (
     QPen,
 )
 from PyQt6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QGraphicsItem,
@@ -431,7 +432,8 @@ class LinkItem(QGraphicsObject):
         self._animation.setEndValue(1.0)
         self._animation.setLoopCount(-1)
         self._animation.valueChanged.connect(self._on_phase)
-        self._animation.start()
+        if scene.flow_enabled:
+            self._animation.start()
         self.refresh()
 
     def _on_phase(self, value) -> None:
@@ -474,10 +476,20 @@ class LinkItem(QGraphicsObject):
         stroker.setWidth(14.0)
         return stroker.createStroke(self._path)
 
+    def is_flowing(self) -> bool:
+        """Whether the flow timer of this edge is ticking right now."""
+        return self._animation.state() == QAbstractAnimation.State.Running
+
+    def start_flow(self) -> bool:
+        """Start the flow timer, and refuse when the scene has animation switched off."""
+        if not self._scene.flow_enabled or self.is_flowing():
+            return False
+        self._animation.start()
+        return True
+
     def pulse(self) -> None:
         self._pulse = 1.0
-        if self._animation.state() != QAbstractAnimation.State.Running:
-            self._animation.start()
+        self.start_flow()
         self.update()
 
     def stop_pulse(self) -> None:
@@ -580,6 +592,7 @@ class TopologyScene(QGraphicsScene):
         self._links: List[LinkItem] = []
         self._pending: Optional[QGraphicsPathItem] = None
         self._pending_start: Optional[QPointF] = None
+        self._flow_enabled = True
         self.setSceneRect(-200, -200, 2400, 1600)
 
     # --- loading -------------------------------------------------------------
@@ -854,11 +867,32 @@ class TopologyScene(QGraphicsScene):
                 hits += 1
         return hits
 
+    @property
+    def flow_enabled(self) -> bool:
+        """Whether the edge flow animation is allowed to tick in this scene."""
+        return self._flow_enabled
+
+    def set_flow_enabled(self, enabled: bool) -> int:
+        """The one explicit switch for edge flow animation; returns the timers it changed."""
+        self._flow_enabled = bool(enabled)
+        return self.start_animations() if self._flow_enabled else self.stop_animations()
+
+    def start_animations(self) -> int:
+        """Start the flow animation of every edge, when the scene allows it."""
+        if not self._flow_enabled:
+            return 0
+        return sum(1 for link in self._links if link.start_flow())
+
     def stop_animations(self) -> int:
-        """Stop every running edge flow animation; returns how many were stopped."""
+        """Stop every running edge flow animation; returns how many were stopped.
+
+        This is what a hidden panel calls: a timer that keeps repainting an invisible
+        scene is work nobody can see. The switch above decides whether the timers may
+        run at all, so stopping them here never turns them back on by itself.
+        """
         stopped = 0
         for link in self._links:
-            if link._animation.state() == QAbstractAnimation.State.Running:
+            if link.is_flowing():
                 stopped += 1
             link.stop_pulse()
         return stopped
@@ -1120,6 +1154,13 @@ class CanvasPanel(QWidget):
         self.chip_zoom = widgets.Chip("zoom 100 pct")
         row.add(self.chip_zoom)
         self.view.zoom_changed.connect(self._report_zoom)
+        # The one explicit switch for the moving packets: off means no edge timer runs,
+        # whatever else the panel or the stream asks for.
+        self.chk_flow = QCheckBox("Flow animation")
+        self.chk_flow.setChecked(True)
+        self.chk_flow.setToolTip("Animate what travels along the edges; switch off to keep an idle canvas still")
+        self.chk_flow.toggled.connect(self.scene.set_flow_enabled)
+        row.add(self.chk_flow)
         row.add_label("kind")
         self.kind_combo = QComboBox()
         self.kind_combo.setEditable(True)
@@ -1530,6 +1571,23 @@ class CanvasPanel(QWidget):
         self.scene.apply_layout()
         self.view.fit()
         self._say(f"board {board.name} projected: {len(board.dies)} dies, {len(board.links)} links")
+
+    def hideEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        """Stop every edge timer while the panel is out of sight.
+
+        A tab that is not the current one keeps its scene alive, and a looping timer per
+        edge is the only thing that makes an invisible canvas repaint itself. Stopping the
+        timers here is not a decision about the feature: the check box in the toolbar is
+        the one place that says whether animation is wanted at all.
+        """
+        self.scene.stop_animations()
+        super().hideEvent(event)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        """Bring the edge timers back, but only while the animation switch is on."""
+        if self.chk_flow.isChecked():
+            self.scene.start_animations()
+        super().showEvent(event)
 
     def stop_worker(self) -> None:
         """Release what this module keeps running: pending wiring and edge flow animations."""

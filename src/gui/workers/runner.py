@@ -431,10 +431,15 @@ class ScanWorker(QThread):
         self._workspace = workspace
 
     def run(self) -> None:
+        if self.isInterruptionRequested():
+            return
         try:
             scan = self._workspace.rescan()
         except OSError as exc:
             self.failed.emit(f"the workspace scan failed: {exc}")
+            return
+        if self.isInterruptionRequested():
+            # The workbench is closing while the tree was walked: nobody is left to tell.
             return
         self.scanned.emit(scan)
 
@@ -451,10 +456,14 @@ class ParseWorker(QThread):
         self._path = Path(path)
 
     def run(self) -> None:
+        if self.isInterruptionRequested():
+            return
         try:
             result = self._loader(self._path)
         except Exception as exc:  # a parser must never take the workbench down
             self.failed.emit(f"{self._path.name}: {type(exc).__name__}: {exc}")
+            return
+        if self.isInterruptionRequested():
             return
         self.parsed.emit(result)
 

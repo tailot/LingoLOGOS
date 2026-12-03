@@ -58,6 +58,11 @@ DEFAULT_DIRECTORIES: Dict[str, str] = {
     "sources": "src",
 }
 
+# How many rows of one payload file the workbench keeps in memory. The dataset panel
+# reads a file up to this row count and says that the file continues past it, so a huge
+# corpus never turns the interface into a memory hog. Zero or less means no bound.
+DEFAULT_DATASET_MAX_ROWS = 50000
+
 DEFAULT_MAKE_TARGETS: Dict[str, str] = {
     "lint-topology": "Verilator lint of the topology router and its board",
     "sim-topology": "Topology testbench simulation, prints FINAL VERDICT",
@@ -76,6 +81,7 @@ _TEXT_KEYS: Tuple[str, ...] = (
 )
 _LIST_KEYS: Tuple[str, ...] = ("session_python_path",)
 _MAP_KEYS: Tuple[str, ...] = ("directories", "make_targets")
+_INT_KEYS: Tuple[str, ...] = ("dataset_max_rows",)
 
 
 @dataclass(frozen=True)
@@ -96,6 +102,7 @@ class Profile:
     simulation_cwd: str = "asic_chip"
     verilator_objdir: str = "asic_chip/sim/obj_dir_tb"
     make_targets: Dict[str, str] = field(default_factory=lambda: dict(DEFAULT_MAKE_TARGETS))
+    dataset_max_rows: int = DEFAULT_DATASET_MAX_ROWS
     problems: Tuple[str, ...] = ()
     source: Optional[Path] = None
 
@@ -115,6 +122,11 @@ class Profile:
     @property
     def has_makefile(self) -> bool:
         return bool(self.makefile)
+
+    @property
+    def dataset_row_limit(self) -> int:
+        """Rows of one payload file the interface keeps in memory; zero means no bound."""
+        return max(0, int(self.dataset_max_rows))
 
     def describe(self) -> str:
         """One line for the console and the verbose start up report."""
@@ -137,6 +149,17 @@ def _clean_list(key: str, value: Any, problems: List[str]) -> Optional[Tuple[str
         return tuple(item.strip() for item in value if item.strip())
     problems.append(f"{key} must be a list of strings, the value was ignored")
     return None
+
+
+def _clean_count(key: str, value: Any, problems: List[str]) -> Optional[int]:
+    """A whole number setting, with a boolean refused so a typo cannot mean zero rows."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        problems.append(f"{key} must be a whole number of rows, the value was ignored")
+        return None
+    if value < 0:
+        problems.append(f"{key} must not be negative, the value was ignored")
+        return None
+    return int(value)
 
 
 def _clean_map(key: str, value: Any, problems: List[str]) -> Optional[Dict[str, str]]:
@@ -170,6 +193,10 @@ def merge_profile(base: Profile, document: Mapping[str, Any], source: Optional[P
             items = _clean_list(key, value, problems)
             if items is not None:
                 changes[key] = items
+        elif key in _INT_KEYS:
+            count = _clean_count(key, value, problems)
+            if count is not None:
+                changes[key] = count
         elif key in _MAP_KEYS:
             mapping = _clean_map(key, value, problems)
             if mapping is None:

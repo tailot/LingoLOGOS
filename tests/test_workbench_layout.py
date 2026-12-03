@@ -10,6 +10,9 @@ They cover the three things the person asked for when the workbench felt cramped
   3. The board schematic keeps its current fit-to-view as the default, then lets the person
      zoom in and out and walk between blocks, and its canvas grows when there are many
      blocks so every one of them still has readable space.
+  4. The workbench costs no work that nobody can see: the edge flow animation of the canvas
+     stops while its panel is off screen and comes back only when the panel is shown and the
+     one animation switch is on, and the repeated parts of a repaint are built once.
 """
 
 import os
@@ -29,7 +32,7 @@ from gui import theme, widgets
 from gui.model.hardware import BoardDescriptor, BoardDie, BoardLink, PinSpec
 from gui.model.topology import EdgeSpec, NodeSpec, PortSpec, TopologyGraph, auto_layout
 from gui.paths import open_workspace
-from gui.views import canvas
+from gui.views import canvas, hardware
 from gui.views.canvas import (
     CARD_STEP_X,
     HEADER_HEIGHT,
@@ -429,3 +432,76 @@ def test_the_hardware_panel_offers_zoom_buttons_and_centres_a_die(qapp, workspac
     assert view.zoom == 1.0
     assert panel.chip_zoom.text() == "zoom 100 pct"
     panel.hide()
+
+
+# --------------------------------------------------------------------------- work nobody can see
+def flow_graph() -> TopologyGraph:
+    """A root with two children: two edges, enough to tell one flow timer from another."""
+    graph = TopologyGraph()
+    for name in ("root", "left", "right"):
+        graph.nodes[name] = tall_spec(name, 2)
+    graph.connect(EdgeSpec(source="root", target="left", source_port="tx:arbiter_channel_0", target_port="natural_language_channel_0"))
+    graph.connect(EdgeSpec(source="root", target="right", source_port="tx:arbiter_channel_0", target_port="natural_language_channel_0"))
+    return graph
+
+
+def flowing_edges(panel: canvas.CanvasPanel) -> int:
+    """How many edges of this panel have their flow animation ticking right now."""
+    return sum(1 for item in panel.scene.items() if isinstance(item, canvas.LinkItem) and item.is_flowing())
+
+
+def test_the_toolbar_holds_one_switch_for_the_edge_flow_animation(qapp, workspace):
+    panel = canvas.CanvasPanel(workspace)
+    assert panel.chk_flow.isChecked(), "the canvas animates by default, as it always did"
+    assert panel.scene.flow_enabled is True
+    panel.chk_flow.setChecked(False)
+    assert panel.scene.flow_enabled is False
+    panel.scene.set_graph(flow_graph())
+    assert flowing_edges(panel) == 0, "a scene whose animation is switched off starts no timer, not even when rebuilt"
+    assert panel.scene.pulse_edge("root", "left") == 1
+    assert flowing_edges(panel) == 0, "a stream pulse never turns the animation back on"
+    panel.chk_flow.setChecked(True)
+    assert flowing_edges(panel) == 2, "that one switch brings every edge back at once"
+    panel.hide()
+
+
+def test_a_canvas_that_is_off_screen_runs_no_edge_timer(qapp, workspace):
+    panel = canvas.CanvasPanel(workspace)
+    panel.resize(900, 620)
+    panel.show()
+    qapp.processEvents()
+    panel.scene.set_graph(flow_graph())
+    qapp.processEvents()
+    assert flowing_edges(panel) == 2, "a visible canvas still animates"
+    panel.hide()
+    qapp.processEvents()
+    assert flowing_edges(panel) == 0, "a tab nobody is looking at must stop repainting its scene"
+    panel.show()
+    qapp.processEvents()
+    assert flowing_edges(panel) == 2, "the timers come back with the panel"
+    panel.chk_flow.setChecked(False)
+    panel.hide()
+    qapp.processEvents()
+    panel.show()
+    qapp.processEvents()
+    assert flowing_edges(panel) == 0, "showing the panel never overrides the switch"
+    panel.chk_flow.setChecked(True)
+    assert flowing_edges(panel) == 2
+    panel.hide()
+
+
+def test_the_schematic_paints_its_rows_with_one_shared_brush_per_tone(qapp):
+    assert hardware.cell_brush("fail") is hardware.cell_brush("fail"), "a fresh brush per cell was the cost"
+    assert hardware.cell_brush("warn") is hardware.cell_brush("warn")
+    assert hardware.cell_brush("fail") is not hardware.cell_brush("pass"), "the tones stay distinct colours"
+
+
+def test_a_chip_changes_its_style_only_when_its_tone_changes(qapp):
+    chip = widgets.Chip("records 10")
+    assert chip.objectName() == "Chip"
+    chip.set_tone("warn")
+    assert chip.tone == "warn"
+    assert chip.objectName() == "ChipWarn"
+    chip.setObjectName("left_alone")
+    chip.set_tone("warn")
+    assert chip.objectName() == "left_alone", "a chip that keeps its tone is not polished a second time"

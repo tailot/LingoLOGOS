@@ -210,16 +210,34 @@ def share_column(layout: QVBoxLayout, card: Card, weight: int) -> None:
     card.toggled.connect(lambda open_now, item=card, share=weight: layout.setStretchFactor(item, share if open_now else 0))
 
 
+CHIP_TONES = {"pass": "ChipPass", "fail": "ChipFail", "warn": "ChipWarn"}
+
+
 class Chip(QLabel):
     """Small status pill: kind of a node, SAT/UNSAT verdict, PASS/FAIL result."""
 
     def __init__(self, text: str, tone: str = "", parent: Optional[QWidget] = None) -> None:
         super().__init__(text, parent)
-        self.set_tone(tone)
+        self._tone = tone
+        # The style class is set once here: a fresh widget is styled on first polish, so
+        # it needs no unpolish/polish round trip.
+        self.setObjectName(CHIP_TONES.get(tone, "Chip"))
+
+    @property
+    def tone(self) -> str:
+        """The tone currently in force, so a caller can compare with it or put it back."""
+        return self._tone
 
     def set_tone(self, tone: str) -> None:
-        tone_map = {"pass": "ChipPass", "fail": "ChipFail", "warn": "ChipWarn"}
-        self.setObjectName(tone_map.get(tone, "Chip"))
+        """Switch the style class of the pill, and do nothing when the tone already matches.
+
+        Re-polishing a widget is not free, so a panel that refreshes a pill on every tick
+        of a run must not pay for it when the colour did not change.
+        """
+        if tone == self._tone:
+            return
+        self._tone = tone
+        self.setObjectName(CHIP_TONES.get(tone, "Chip"))
         self.style().unpolish(self)
         self.style().polish(self)
 

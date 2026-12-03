@@ -124,6 +124,7 @@ class DatasetDocument:
     keys_by_field: Dict[str, List[str]] = field(default_factory=dict)
     notes: List[str] = field(default_factory=list)
     truncated_at: Optional[int] = None
+    row_bound: Optional[int] = None
 
     def __len__(self) -> int:
         return len(self.records)
@@ -150,6 +151,8 @@ class DatasetDocument:
             "path": str(self.path) if self.path else "<unsaved>",
             "format": self.format,
             "records": len(self.records),
+            "row_bound": self.row_bound,
+            "continues_past_bound": self.truncated_at is not None,
             "fields": present,
             "formal_statuses": statuses,
             "extra_keys": sorted({k for r in self.records for k in r.extra_fields()}),
@@ -239,14 +242,34 @@ def _coerce_document(document: Any, document_notes: List[str]) -> List[Tuple[Dic
     return []
 
 
+def _clean_bound(limit: Optional[int]) -> Optional[int]:
+    """The row bound in force for one load, or ``None`` when the caller wants no bound."""
+    if limit is None:
+        return None
+    try:
+        value = int(limit)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
 def load_dataset(path: Path, limit: Optional[int] = None) -> DatasetDocument:
     """Load a dataset file of any supported format into one document.
 
-    :param limit: optional cap on how many records to read, for huge corpora.
+    :param limit: hard row bound. At most this many records are kept in memory, and a
+        row oriented file (jsonl, txt) is never read past the row that reaches the
+        bound: the rest of the corpus stays on disk until the caller asks for more.
+        A document that stopped at the bound reports it in ``row_bound`` and says so in
+        ``truncated_at``, which is the row count it stopped at.
+
+    A JSON array has to be parsed whole before its rows can be counted, so the bound
+    there caps the records held in memory rather than the bytes read.
     """
     file_path = Path(path)
     suffix = file_path.suffix.lower()
     notes: List[str] = []
+    bound = _clean_bound(limit)
+    truncated_at: Optional[int] = None
     if suffix in JSON_SUFFIXES:
         try:
             document = _read_json(file_path)
@@ -260,6 +283,9 @@ def load_dataset(path: Path, limit: Optional[int] = None) -> DatasetDocument:
         format_name = "json"
         if isinstance(document, dict) and "payload" in document:
             format_name = "payload"
+        if bound is not None and len(payloads) > bound:
+            payloads = payloads[:bound]
+            truncated_at = bound
         records = [
             _bind_fields(
                 DatasetRecord(
@@ -273,36 +299,14 @@ def load_dataset(path: Path, limit: Optional[int] = None) -> DatasetDocument:
             for index, (payload, envelope, container) in enumerate(payloads)
         ]
     elif suffix in JSONL_SUFFIXES:
-        records = []
-        position = 0
-        for line_number, line in enumerate(_lines(file_path)):
-            if not line.strip():
-                continue
-            if limit is not None and position >= limit:
-                break
-            try:
-                payload = json.loads(line)
-            except json.JSONDecodeError:
-                notes.append(f"line {line_number + 1} is not valid JSON and was kept as a raw prompt")
-                payload = {ALIASES[FIELD_NATURAL][0]: line}
-            body = payload if isinstance(payload, dict) else {ALIASES[FIELD_NATURAL][0]: payload}
-            records.append(
-                _bind_fields(DatasetRecord(index=position, payload=body, raw=line, format="jsonl"))
-            )
-            position += 1
+        records = _read_rows(file_path, "jsonl", bound, notes)
+        if bound is not None and len(records) >= bound:
+            truncated_at = bound
         format_name = "jsonl"
     elif suffix in TEXT_SUFFIXES or file_path.name.lower().endswith(".corpus"):
-        natural_key = ALIASES[FIELD_NATURAL][0]
-        records = []
-        position = 0
-        for line in _lines(file_path):
-            if not line.strip():
-                continue
-            if limit is not None and position >= limit:
-                break
-            payload = {natural_key: line}
-            records.append(_bind_fields(DatasetRecord(index=position, payload=payload, raw=line, format="text")))
-            position += 1
+        records = _read_rows(file_path, "text", bound, notes)
+        if bound is not None and len(records) >= bound:
+            truncated_at = bound
         format_name = "text"
     else:
         raise ValueError(f"{file_path} has no supported dataset reader for its suffix")
@@ -314,8 +318,10 @@ def load_dataset(path: Path, limit: Optional[int] = None) -> DatasetDocument:
             if key not in bucket:
                 bucket.append(key)
 
-    if limit is not None and len(records) >= limit:
-        notes.append(f"reading stopped after {limit} records")
+    if truncated_at is not None:
+        notes.append(
+            f"row bound {bound} reached after {truncated_at} records: the file continues past it and the rest stays on disk"
+        )
 
     return DatasetDocument(
         path=file_path,
@@ -323,14 +329,48 @@ def load_dataset(path: Path, limit: Optional[int] = None) -> DatasetDocument:
         records=records,
         keys_by_field=keys_by_field,
         notes=notes,
-        truncated_at=limit,
+        truncated_at=truncated_at,
+        row_bound=bound,
     )
 
 
-def _lines(file_path: Path) -> Iterable[str]:
+def _read_rows(file_path: Path, format_name: str, bound: Optional[int], notes: List[str]) -> List[DatasetRecord]:
+    """Read the row oriented payloads, stopping the moment the bound is reached.
+
+    The reader looks at one row past the bound only to be sure the file really continues,
+    and never builds a record for it, so a corpus of any length costs at most ``bound``
+    records in memory.
+    """
+    natural_key = ALIASES[FIELD_NATURAL][0]
+    records: List[DatasetRecord] = []
+    stream = _payload_lines(file_path)
+    try:
+        for line_number, line in stream:
+            if bound is not None and len(records) >= bound:
+                break
+            if format_name == "jsonl":
+                try:
+                    payload = json.loads(line)
+                except json.JSONDecodeError:
+                    notes.append(f"line {line_number} is not valid JSON and was kept as a raw prompt")
+                    payload = {natural_key: line}
+                body = payload if isinstance(payload, dict) else {natural_key: payload}
+                record = DatasetRecord(index=len(records), payload=body, raw=line, format="jsonl")
+            else:
+                record = DatasetRecord(index=len(records), payload={natural_key: line}, raw=line, format="text")
+            records.append(_bind_fields(record))
+    finally:
+        stream.close()
+    return records
+
+
+def _payload_lines(file_path: Path) -> Iterable[Tuple[int, str]]:
+    """Yield ``(line number, text)`` for the non empty lines of a row oriented file."""
     with open(file_path, "r", encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            yield line.rstrip("\n")
+        for number, line in enumerate(handle, start=1):
+            text = line.rstrip("\n")
+            if text.strip():
+                yield number, text
 
 
 def _read_json(file_path: Path) -> Any:

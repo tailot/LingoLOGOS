@@ -7,6 +7,8 @@ Covers:
   3. The json, jsonl, txt and single payload readers and writers, and their round trips.
   4. Pagination, filtering, statistics and schema inference of a loaded corpus.
   5. The honest verdict for Hugging Face style corpora that carry none of the three fields.
+  6. The row bound of the workspace profile: how many rows of one payload file are held
+     in memory, and what the document says when the file is longer than that.
 """
 
 import json
@@ -28,6 +30,7 @@ from gui.model.dataset import (
     load_dataset,
     save_dataset,
 )
+from gui.model.profile import DEFAULT_PROFILE, merge_profile
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATASETS_DIR = REPO_ROOT / "datasets"
@@ -283,3 +286,89 @@ def test_an_sft_corpus_honestly_reports_that_it_binds_none_of_the_three_fields()
     assert len(document) > 0
     assert all(present[name] == 0 for name in FIELD_ORDER)
     assert document.stats()["extra_keys"], "an SFT corpus still carries its own keys"
+
+
+# --------------------------------------------------------------------------- the row bound
+def test_a_row_bound_loads_exactly_that_many_rows_and_says_the_file_continues(tmp_path):
+    path = write(tmp_path, "\n".join(json.dumps({"naturalLanguage": f"row {index}"}) for index in range(50)), "many.jsonl")
+    document = load_dataset(path, limit=10)
+    assert len(document) == 10
+    assert document.row_bound == 10
+    assert document.truncated_at == 10
+    assert any("the file continues past it" in note for note in document.notes)
+
+
+def test_a_file_shorter_than_the_row_bound_is_not_reported_as_cut(tmp_path):
+    path = write(tmp_path, "\n".join(json.dumps({"naturalLanguage": f"row {index}"}) for index in range(3)), "few.jsonl")
+    document = load_dataset(path, limit=10)
+    assert len(document) == 3
+    assert document.row_bound == 10
+    assert document.truncated_at is None
+    assert not any("row bound" in note for note in document.notes)
+
+
+def test_the_bounded_reader_never_parses_the_rows_it_was_told_to_leave(tmp_path):
+    """A broken row far past the bound stays unread, so it stays unreported."""
+    rows = [json.dumps({"naturalLanguage": f"row {index}"}) for index in range(20)]
+    rows[19] = "{ this row is not json and must never be read"
+    path = write(tmp_path, "\n".join(rows), "tail.jsonl")
+    document = load_dataset(path, limit=5)
+    assert len(document) == 5
+    assert not any("line 20" in note for note in document.notes), "the reader walked past the bound"
+
+
+def test_a_plain_text_corpus_is_read_up_to_the_same_bound(tmp_path):
+    path = write(tmp_path, "\n".join(f"line {index}" for index in range(30)), "rows.txt")
+    document = load_dataset(path, limit=5)
+    assert len(document) == 5
+    assert document.truncated_at == 5
+    assert document.records[0].get(FIELD_NATURAL) == "line 0"
+
+
+def test_a_json_array_is_held_to_the_same_bound(tmp_path):
+    path = write(tmp_path, json.dumps([{"naturalLanguage": f"row {index}"} for index in range(20)]), "rows.json")
+    document = load_dataset(path, limit=5)
+    assert len(document) == 5
+    assert document.truncated_at == 5
+    assert document.stats()["records"] == 5
+
+
+def test_no_bound_keeps_the_old_behaviour_of_reading_the_whole_file(tmp_path):
+    path = write(tmp_path, "\n".join(json.dumps({"naturalLanguage": f"row {index}"}) for index in range(12)), "all.jsonl")
+    document = load_dataset(path)
+    assert len(document) == 12
+    assert document.row_bound is None
+    assert document.truncated_at is None
+
+
+def test_the_statistics_carry_the_bound_in_force(tmp_path):
+    path = write(tmp_path, "\n".join(json.dumps({"naturalLanguage": f"row {index}"}) for index in range(40)), "wide.jsonl")
+    stats = load_dataset(path, limit=8).stats()
+    assert stats["row_bound"] == 8
+    assert stats["continues_past_bound"] is True
+
+
+def test_the_workspace_profile_names_a_row_bound_with_a_default():
+    assert DEFAULT_PROFILE.dataset_max_rows == 50000
+    assert DEFAULT_PROFILE.dataset_row_limit == 50000
+
+
+def test_a_profile_may_narrow_the_row_bound_or_switch_it_off():
+    narrowed = merge_profile(DEFAULT_PROFILE, {"dataset_max_rows": 250})
+    assert narrowed.dataset_max_rows == 250
+    assert narrowed.dataset_row_limit == 250
+    assert narrowed.problems == ()
+    unbounded = merge_profile(DEFAULT_PROFILE, {"dataset_max_rows": 0})
+    assert unbounded.dataset_max_rows == 0
+    assert unbounded.dataset_row_limit == 0
+    assert unbounded.problems == ()
+
+
+def test_a_row_bound_of_the_wrong_type_is_reported_instead_of_used():
+    broken = merge_profile(DEFAULT_PROFILE, {"dataset_max_rows": "plenty"})
+    assert broken.dataset_max_rows == DEFAULT_PROFILE.dataset_max_rows
+    assert any("dataset_max_rows" in problem for problem in broken.problems)
+    negative = merge_profile(DEFAULT_PROFILE, {"dataset_max_rows": -4})
+    assert negative.dataset_max_rows == DEFAULT_PROFILE.dataset_max_rows
+    assert any("dataset_max_rows" in problem for problem in negative.problems)
+
