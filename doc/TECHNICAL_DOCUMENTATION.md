@@ -961,6 +961,23 @@ section 13.3 requires the three specification files to sit in one directory. The
 federated node must declare `sender` equal to the node id; a consolidated macro node is the one
 exception, since the seed of its representative is relabelled to the macro id.
 
+Phase 02 keeps its node processes and its solver warm. A local node is no longer paid for with a
+fresh interpreter per turn: `NodeProcessRunner` holds one resident process per node, speaking a
+line delimited JSON protocol over its standard streams. The process announces the protocol version
+in a handshake line before accepting any request, each turn is one request line answered by one
+reply line, and a process that died between two turns is started again and the turn is retried
+once, so the turn loop never observes the death. The resident process is also replaced by itself
+when the specification files of the node change on disk, which the runner detects from a
+fingerprint of the node folder, so an edited ontology is never served by a stale process. Shutdown
+is deterministic: the runner asks the node to leave through the protocol, escalates to terminate
+and then kill for a process that ignores the request, and releases the streams and its reader
+threads; `close` and `atexit` keep a registry of live runners so no child outlives the session.
+The Z3 verifier reuses one solver per ontology session instead of rebuilding every assertion of
+the theory on each turn, refreshing only the per turn assertions of section 13.3; a reused session
+reports the verdicts the from scratch path reports, including the broken ontology error, and the
+reuse is one constructor switch (`reuse_sessions`) that tests compare against the from scratch
+path. `HttpNodeRunner` holds no local process, so closing it only marks it closed.
+
 ### 13.6 Infinite Node Scalability ($N \to \infty$)
 
 To scale beyond static $N$-node configurations:

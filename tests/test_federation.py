@@ -24,6 +24,8 @@ import pytest
 from unittest.mock import patch, MagicMock
 
 from lingologos_orchestrator import cli
+from lingologos_orchestrator import node_runner as node_runner_module
+from lingologos_orchestrator.verifier import Z3Verifier
 from lingologos_orchestrator.schema import (
     FederatedTopologyConfig,
     FederatedNodeConfig,
@@ -895,6 +897,68 @@ def test_session_streams_to_event_bus_and_releases_solver_pool(tmp_path):
     assert len(orch.event_bus.get_history()) == result.total_turns
     assert len(received) == result.total_turns
     assert orch.solver_pool.is_shutdown() is True
+
+
+def test_session_starts_one_resident_process_per_node(tmp_path, monkeypatch):
+    """A multi turn session reuses one resident node process instead of starting one per turn."""
+    spawn_log: list = []
+    original_start = node_runner_module.NodeProcessRunner._start_process
+
+    def counting_start(runner_self):
+        spawn_log.append(runner_self.node_id)
+        return original_start(runner_self)
+
+    monkeypatch.setattr(node_runner_module.NodeProcessRunner, "_start_process", counting_start)
+
+    orch = MultiInstanceOrchestrator.from_config_file(
+        config_path=pathlib.Path("config/topology.json"),
+        datasets_dir=pathlib.Path("datasets"),
+        runtime_state_dir=tmp_path / "runtime",
+        workspace_dir=pathlib.Path("."),
+    )
+    result = orch.run_session()
+
+    process_nodes = sorted(orch.runners)
+    assert result.total_turns > len(process_nodes)
+    # Exactly one resident process per declared node served all the turns that node took part in.
+    assert sorted(spawn_log) == process_nodes
+
+
+def test_session_shutdown_leaves_no_resident_node_process(tmp_path):
+    """The end of a session releases every resident node process it started."""
+    orch = MultiInstanceOrchestrator.from_config_file(
+        config_path=pathlib.Path("config/topology.json"),
+        datasets_dir=pathlib.Path("datasets"),
+        runtime_state_dir=tmp_path / "runtime",
+        workspace_dir=pathlib.Path("."),
+    )
+    result = orch.run_session()
+    assert result.success is True
+
+    for node_id, runner in orch.runners.items():
+        assert runner.is_alive() is False, f"node '{node_id}' is still running"
+        assert runner.process_pid() is None, f"node '{node_id}' still holds a process"
+    assert not node_runner_module._live_runners
+
+
+def test_solver_reuse_does_not_change_session_verdicts(tmp_path):
+    """The reused Z3 sessions report the verdicts the from scratch path reports for a session."""
+    def run_with_reuse(reuse: bool) -> list:
+        orch = MultiInstanceOrchestrator.from_config_file(
+            config_path=pathlib.Path("config/topology.json"),
+            datasets_dir=pathlib.Path("datasets"),
+            runtime_state_dir=tmp_path / f"runtime-{reuse}",
+            workspace_dir=pathlib.Path("."),
+        )
+        orch.verifier = Z3Verifier(reuse_sessions=reuse)
+        result = orch.run_session()
+        return [record.smt_result["status"] for record in result.records]
+
+    reused = run_with_reuse(True)
+    from_scratch = run_with_reuse(False)
+
+    assert reused == from_scratch
+    assert len(reused) > 1
 
 
 def test_consolidation_representatives_and_degenerate_triad():

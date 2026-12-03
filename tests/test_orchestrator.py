@@ -21,6 +21,7 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock
 
 from lingologos_orchestrator import cli
+from lingologos_orchestrator import node_runner as node_runner_module
 from lingologos_orchestrator.schema import (
     TopologyConfig,
     Envelope,
@@ -29,6 +30,7 @@ from lingologos_orchestrator.schema import (
     SMTConstraints,
     SchemaValidationError,
     StaticValidationError,
+    OrchestratorError,
 )
 from lingologos_orchestrator.verifier import Z3Verifier
 from lingologos_orchestrator.node_runner import NodeProcessRunner
@@ -245,8 +247,88 @@ def test_isolated_process_runner_arbitrary_node_id(tmp_path):
         workspace_dir=tmp_path,
     )
 
-    # Execute Turn 0 (seed request)
-    input_turn0 = Envelope(
+    try:
+        # Execute Turn 0 (seed request)
+        input_turn0 = Envelope(
+            sender=node_id,
+            recipient=node_id,
+            turn=0,
+            volatileState=VolatileState(internalTimeTick=0),
+            payload=Payload(
+                naturalLanguage="init",
+                abstractSyntaxTree="init",
+                smtConstraints=SMTConstraints(declarations=[], assertions=[]),
+            ),
+        )
+        resp0 = runner.execute_turn(input_turn0)
+        assert resp0.sender == node_id
+        assert resp0.turn == 0
+        assert resp0.payload.naturalLanguage == "Sentinel online."
+
+        # Execute Turn 1
+        input_turn1 = Envelope(
+            sender="peer_node",
+            recipient=node_id,
+            turn=1,
+            volatileState=VolatileState(internalTimeTick=1),
+            payload=Payload(
+                naturalLanguage="Proposed transition",
+                abstractSyntaxTree="Transition (s1 s2)",
+                smtConstraints=SMTConstraints(
+                    declarations=["(declare-sort State)"],
+                    assertions=["(assert true)"],
+                ),
+            ),
+        )
+        resp1 = runner.execute_turn(input_turn1)
+        assert resp1.sender == node_id
+        assert resp1.recipient == "peer_node"
+        assert resp1.turn == 1
+        assert resp1.volatileState.internalTimeTick == 1
+        assert resp1.payload.smtConstraints.z3Status == "sat"
+    finally:
+        runner.close()
+
+
+def _resident_spec_dir(tmp_path, node_id: str) -> Path:
+    """Writes the specification folder of one generic node used by the resident process tests."""
+    node_dir = tmp_path / "datasets" / node_id
+    node_dir.mkdir(parents=True)
+    seed = {
+        "sender": node_id,
+        "turn": 0,
+        "volatileState": {"internalTimeTick": 0},
+        "payload": {
+            "naturalLanguage": "Resident online.",
+            "abstractSyntaxTree": "Monitor (Root)",
+            "smtConstraints": {
+                "declarations": ["(declare-sort State)"],
+                "assertions": ["(assert true)"],
+                "z3Status": "sat",
+            },
+        },
+    }
+    (node_dir / "seed_payload.json").write_text(json.dumps(seed), encoding="utf-8")
+    (node_dir / "ontology.smt2").write_text("(declare-sort State)\n", encoding="utf-8")
+    (node_dir / "grammar.gf").write_text("abstract Test = {}\n", encoding="utf-8")
+    return node_dir
+
+
+def _resident_runner(tmp_path, node_id: str) -> NodeProcessRunner:
+    """Builds a resident process runner over the specification folder of one generic node."""
+    _resident_spec_dir(tmp_path, node_id)
+    return NodeProcessRunner(
+        node_id=node_id,
+        executable="lllayer",
+        role="proponent",
+        datasets_dir=tmp_path / "datasets",
+        workspace_dir=tmp_path,
+    )
+
+
+def _seed_request(node_id: str) -> Envelope:
+    """Turn 0 request that asks a node for its seed payload."""
+    return Envelope(
         sender=node_id,
         recipient=node_id,
         turn=0,
@@ -257,32 +339,201 @@ def test_isolated_process_runner_arbitrary_node_id(tmp_path):
             smtConstraints=SMTConstraints(declarations=[], assertions=[]),
         ),
     )
-    resp0 = runner.execute_turn(input_turn0)
-    assert resp0.sender == node_id
-    assert resp0.turn == 0
-    assert resp0.payload.naturalLanguage == "Sentinel online."
 
-    # Execute Turn 1
-    input_turn1 = Envelope(
+
+def _turn_request(node_id: str, turn: int) -> Envelope:
+    """Non zero turn request, which the node answers through its generic decoding session."""
+    return Envelope(
         sender="peer_node",
         recipient=node_id,
-        turn=1,
-        volatileState=VolatileState(internalTimeTick=1),
+        turn=turn,
+        volatileState=VolatileState(internalTimeTick=turn),
         payload=Payload(
             naturalLanguage="Proposed transition",
             abstractSyntaxTree="Transition (s1 s2)",
-            smtConstraints=SMTConstraints(
-                declarations=["(declare-sort State)"],
-                assertions=["(assert true)"],
-            ),
+            smtConstraints=SMTConstraints(assertions=["(assert true)"]),
         ),
     )
-    resp1 = runner.execute_turn(input_turn1)
-    assert resp1.sender == node_id
-    assert resp1.recipient == "peer_node"
-    assert resp1.turn == 1
-    assert resp1.volatileState.internalTimeTick == 1
-    assert resp1.payload.smtConstraints.z3Status == "sat"
+
+
+def _pid_is_running(pid: int) -> bool:
+    """Reports whether the operating system still knows a process with this PID.
+
+    The parent has already waited for its child, so a released child is gone from the process
+    table of Windows and tasklist no longer lists the PID.
+    """
+    listing = subprocess.run(
+        ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    return str(pid) in listing
+
+
+def test_resident_node_process_serves_two_sequential_requests(tmp_path):
+    """One resident node process answers two sequential requests instead of being restarted."""
+    node_id = "resident_sentinel_01"
+    runner = _resident_runner(tmp_path, node_id)
+    try:
+        first = runner.execute_turn(_seed_request(node_id))
+        pid_after_first = runner.process_pid()
+        second = runner.execute_turn(_turn_request(node_id, 1))
+        pid_after_second = runner.process_pid()
+    finally:
+        runner.close()
+
+    assert first.sender == node_id
+    assert first.turn == 0
+    assert first.payload.naturalLanguage == "Resident online."
+    assert second.turn == 1
+    assert second.recipient == "peer_node"
+    assert second.payload.smtConstraints.z3Status == "sat"
+
+    # The same process served both turns, so no interpreter start-up was paid for the second one.
+    assert pid_after_first is not None
+    assert pid_after_second == pid_after_first
+
+
+def test_resident_node_process_is_respawned_after_it_is_killed(tmp_path):
+    """A node process killed between two turns is started again and the turn still succeeds."""
+    node_id = "resident_sentinel_02"
+    runner = _resident_runner(tmp_path, node_id)
+    try:
+        runner.execute_turn(_seed_request(node_id))
+        first_pid = runner.process_pid()
+        assert first_pid is not None
+
+        # Simulate a node that died: the orchestrator must not surface the death to the turn loop.
+        process = runner._process
+        process.kill()
+        process.wait(timeout=10)
+
+        answer = runner.execute_turn(_turn_request(node_id, 1))
+        second_pid = runner.process_pid()
+    finally:
+        runner.close()
+
+    assert answer.turn == 1
+    assert answer.sender == node_id
+    assert answer.payload.smtConstraints.z3Status == "sat"
+    assert second_pid is not None
+    assert second_pid != first_pid
+
+
+def test_resident_node_process_is_respawned_when_spec_files_change(tmp_path):
+    """A specification file that changed on disk makes the runner replace the resident process."""
+    node_id = "resident_sentinel_03"
+    node_dir = _resident_spec_dir(tmp_path, node_id)
+    runner = NodeProcessRunner(
+        node_id=node_id,
+        executable="lllayer",
+        role="proponent",
+        datasets_dir=tmp_path / "datasets",
+        workspace_dir=tmp_path,
+    )
+    try:
+        runner.execute_turn(_seed_request(node_id))
+        first_pid = runner.process_pid()
+
+        (node_dir / "seed_payload.json").write_text(
+            json.dumps(
+                {
+                    "sender": node_id,
+                    "turn": 0,
+                    "volatileState": {"internalTimeTick": 0},
+                    "payload": {
+                        "naturalLanguage": "Reloaded seed.",
+                        "abstractSyntaxTree": "Monitor (Root)",
+                        "smtConstraints": {"assertions": ["(assert true)"], "z3Status": "sat"},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        answer = runner.execute_turn(_seed_request(node_id))
+        second_pid = runner.process_pid()
+    finally:
+        runner.close()
+
+    assert second_pid is not None and second_pid != first_pid
+    assert answer.payload.naturalLanguage == "Reloaded seed."
+
+
+def test_resident_node_shutdown_leaves_no_child_process(tmp_path):
+    """An explicit shutdown releases every node process and marks the runner closed."""
+    node_id = "resident_sentinel_04"
+    runner = _resident_runner(tmp_path, node_id)
+    runner.execute_turn(_seed_request(node_id))
+    pid = runner.process_pid()
+    assert pid is not None and _pid_is_running(pid)
+
+    runner.close()
+    runner.close()  # Shutdown is idempotent.
+
+    assert runner.is_alive() is False
+    assert runner.process_pid() is None
+    assert _pid_is_running(pid) is False
+    assert runner not in node_runner_module._live_runners
+
+    with pytest.raises(OrchestratorError, match="was shut down"):
+        runner.execute_turn(_seed_request(node_id))
+
+
+def test_solver_reuse_gives_identical_verdicts_on_repeated_and_mutated_inputs():
+    """A reused solver reports exactly the verdicts a solver built from scratch reports."""
+    ontology = "(declare-sort S)\n(declare-const x S)\n"
+    cases = [
+        SMTConstraints(declarations=["(declare-const y S)"], assertions=["(assert true)"]),
+        SMTConstraints(declarations=["(declare-const y S)"], assertions=["(assert (= x y))"]),
+        SMTConstraints(declarations=["(declare-const y S)"], assertions=["(assert (distinct x y))"]),
+        SMTConstraints(
+            declarations=["(declare-const y S)"],
+            assertions=["(assert (= x y))", "(assert (distinct x y))"],
+        ),
+        SMTConstraints(declarations=[], assertions=["(assert true)"]),
+    ]
+    reused = Z3Verifier()
+    from_scratch = Z3Verifier(reuse_sessions=False)
+
+    # Every case is asked twice to the reused verifier, so the second answer comes from the solver
+    # that already holds the declarations of the ontology.
+    for index, constraints in enumerate(cases):
+        first = reused.verify_constraints(constraints, ontology_smt2=ontology)
+        second = reused.verify_constraints(constraints, ontology_smt2=ontology)
+        baseline = from_scratch.verify_constraints(constraints, ontology_smt2=ontology)
+        assert first.status == baseline.status, f"case {index}"
+        assert second.status == baseline.status, f"case {index} repeated"
+        assert first.is_sat == baseline.is_sat and first.is_unsat == baseline.is_unsat
+        assert second.is_sat == baseline.is_sat and second.is_unsat == baseline.is_unsat
+
+    assert reused.session_count() == 2  # one session per distinct declaration block
+    assert from_scratch.session_count() == 0
+
+    reused.reset_sessions()
+    assert reused.session_count() == 0
+    rebound = reused.verify_constraints(cases[3], ontology_smt2=ontology)
+    assert rebound.status == "unsat"
+
+
+def test_solver_reuse_reports_broken_ontology_like_the_from_scratch_path():
+    """A broken ontology is reported by the reused path with the verdict of the from scratch path."""
+    verifier = Z3Verifier()
+    broken = "(declare-sort"
+    constraints = SMTConstraints(assertions=["(assert true)"])
+
+    first = verifier.verify_constraints(constraints, ontology_smt2=broken)
+    second = verifier.verify_constraints(constraints, ontology_smt2=broken)
+
+    assert first.status == "error"
+    assert second.status == "error"
+    assert first.error_message == second.error_message
+
+    valid = verifier.verify_constraints(
+        SMTConstraints(declarations=["(declare-sort S)"], assertions=["(assert true)"])
+    )
+    assert valid.is_sat
 
 
 def test_routing_matrix_enforcement(tmp_path):

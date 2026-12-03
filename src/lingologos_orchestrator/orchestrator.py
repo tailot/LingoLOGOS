@@ -384,8 +384,32 @@ class MultiInstanceOrchestrator:
         try:
             return self._execute_session()
         finally:
-            # Release the Z3 worker threads of the centralized solver pool at session end.
-            self.solver_pool.shutdown(wait=True)
+            # Release the resident node processes and the Z3 worker threads at session end, so a
+            # session never leaves a child process or a solver behind.
+            self.close()
+
+    def close(self) -> None:
+        """Shuts down every runner and solver this orchestrator holds. Idempotent.
+
+        The runner mapping is kept, because it records which node was served by which transport and
+        which specification folder it read; only the processes and solvers are released.
+        """
+        for runner in self.runners.values():
+            shutdown = getattr(runner, "close", None)
+            if callable(shutdown):
+                shutdown()
+        self.verifier.reset_sessions()
+        self.solver_pool.shutdown(wait=True)
+
+    def shutdown(self) -> None:
+        """Named alias of :meth:`close`, mirroring the shutdown path of the solver pool."""
+        self.close()
+
+    def __enter__(self) -> "MultiInstanceOrchestrator":
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        self.close()
 
     def _execute_session(self) -> ExecutionResult:
         # Phase 01: Static Validation

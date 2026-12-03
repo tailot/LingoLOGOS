@@ -22,6 +22,13 @@ from .lllayer_text import (
     route_text,
 )
 
+#: Line protocol of the resident node mode enabled by --serve. The wrapper answers one request
+#: per line of stdin with one line of stdout, so a single process serves many turns instead of
+#: being started again for each of them. The version travels in the handshake line the node emits
+#: as soon as it is up, which lets the orchestrator refuse a node that predates the protocol.
+SERVE_PROTOCOL_VERSION = "lllayer-serve-v1"
+SERVE_FLAG = "--serve"
+
 
 def discover_board_topology(
     hardware_node_id: int,
@@ -246,6 +253,137 @@ def run_text_query(args, node_dir: Path, topology_ctrl: TopologyCtrlRegister) ->
     return 0
 
 
+def build_turn_response(
+    node_id: str,
+    role: str,
+    node_dir: Path,
+    topology_ctrl: TopologyCtrlRegister,
+    stdin_content: str,
+    constrained_decoding: bool = False,
+) -> Envelope:
+    """Builds the answer envelope of one turn request given its raw stdin text.
+
+    Shared by one-shot turn mode and by resident serve mode, so both shapes of execution answer
+    exactly the same way. An empty stdin_content is the turn 0 seed request.
+    """
+    if not stdin_content:
+        # Initial turn 0 request: emit seed payload
+        seed_data = load_seed_payload(node_dir)
+        # Ensure sender matches node_id
+        seed_data["sender"] = node_id
+        seed_data["topologyCtrl"] = topology_ctrl.to_dict()
+        seed_data["datasetId"] = topology_ctrl.dataset_id
+        return Envelope.from_dict(seed_data)
+
+    incoming_envelope = Envelope.from_dict(json.loads(stdin_content))
+
+    if incoming_envelope.turn == 0:
+        # Emit seed payload
+        seed_data = load_seed_payload(node_dir)
+        seed_data["sender"] = node_id
+        seed_data["topologyCtrl"] = topology_ctrl.to_dict()
+        seed_data["datasetId"] = topology_ctrl.dataset_id
+        return Envelope.from_dict(seed_data)
+
+    envelope = generate_node_response(
+        node_id=node_id,
+        role=role,
+        node_dir=node_dir,
+        incoming=incoming_envelope,
+        constrained_decoding=constrained_decoding,
+    )
+    # Propagate or preserve topologyCtrl and datasetId
+    envelope.topologyCtrl = topology_ctrl.to_dict()
+    envelope.datasetId = topology_ctrl.dataset_id
+    return envelope
+
+
+def write_serve_message(stream: Any, message: Dict[str, Any]) -> None:
+    """Emits exactly one compact JSON line on the serve stream and flushes it.
+
+    Framing is line delimited: the payload is dumped without indentation, so a reply never spans
+    more than one line and the orchestrator can read it with a single readline.
+    """
+    stream.write(json.dumps(message) + "\n")
+    stream.flush()
+
+
+def serve_turn_mode(
+    node_id: str,
+    role: str,
+    node_dir: Path,
+    topology_ctrl: TopologyCtrlRegister,
+    constrained_decoding: bool = False,
+) -> int:
+    """Resident node mode: one process answers many turn requests over standard I/O.
+
+    The protocol is line delimited JSON in both directions. A request is either
+    ``{"type": "turn", "envelope": {...}}`` or ``{"type": "turn"}`` for the turn 0 seed, and the
+    node answers with ``{"type": "reply", "envelope": {...}}``. ``{"type": "shutdown"}`` ends the
+    loop, and the end of stdin ends it too, so a parent that disappears never leaves a node behind.
+    Specification files are re-read on every request through :func:`build_turn_response`, so a
+    seed or turn payload edited between two turns is picked up without restarting the process.
+    """
+    # The envelope protocol is UTF-8 JSON regardless of the console code page of the host.
+    for stream in (sys.stdin, sys.stdout):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):  # pragma: no cover - depends on the host stream
+            pass
+
+    write_serve_message(
+        sys.stdout,
+        {"type": "handshake", "protocol": SERVE_PROTOCOL_VERSION, "node_id": node_id},
+    )
+
+    for raw_line in sys.stdin:
+        line = raw_line.strip()
+        if not line:
+            continue
+        try:
+            request = json.loads(line)
+        except json.JSONDecodeError as exc:
+            write_serve_message(sys.stdout, {"type": "error", "message": f"Invalid JSON request: {exc}"})
+            continue
+
+        if not isinstance(request, dict):
+            write_serve_message(sys.stdout, {"type": "error", "message": "Serve request must be a JSON object."})
+            continue
+
+        request_type = request.get("type")
+        if request_type == "shutdown":
+            write_serve_message(sys.stdout, {"type": "bye", "node_id": node_id})
+            return 0
+        if request_type != "turn":
+            write_serve_message(
+                sys.stdout,
+                {"type": "error", "message": f"Unknown serve request type: {request_type!r}."},
+            )
+            continue
+
+        envelope_payload = request.get("envelope")
+        incoming_text = "" if envelope_payload is None else json.dumps(envelope_payload)
+        try:
+            answer = build_turn_response(
+                node_id=node_id,
+                role=role,
+                node_dir=node_dir,
+                topology_ctrl=topology_ctrl,
+                stdin_content=incoming_text,
+                constrained_decoding=constrained_decoding,
+            )
+        except (OrchestratorError, OSError, ValueError, KeyError) as exc:
+            # A broken specification is reported to the parent and the process keeps serving,
+            # because the parent decides whether the node is worth restarting.
+            write_serve_message(sys.stdout, {"type": "error", "message": str(exc)})
+            continue
+
+        write_serve_message(sys.stdout, {"type": "reply", "envelope": answer.to_dict()})
+
+    # stdin reached EOF: the parent is gone, so the node exits instead of idling forever.
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="LingoLOGOS CLI Process Wrapper (lllayer) for isolated node execution."
@@ -273,6 +411,15 @@ def main() -> int:
     parser.add_argument("--max-decode-steps", type=int, default=None, help="Decode step cap for the dataset grammar.")
     parser.add_argument("--format", choices=["auto", "tree", "report", "json", "envelope"], default="auto", help="Output shape of a --data query.")
     parser.add_argument("--show-topology", action="store_true", help="Print the declared nodes and routing matrix of --topology-config and exit.")
+    parser.add_argument(
+        SERVE_FLAG,
+        action="store_true",
+        help=(
+            "Resident node mode: stay up and answer one turn per line of stdin with one line of "
+            "stdout, instead of reading a single envelope and exiting. Used by the orchestrator to "
+            "reuse one process across many turns."
+        ),
+    )
     args = parser.parse_args()
 
     node_id = args.node_id
@@ -317,39 +464,26 @@ def main() -> int:
     # Turn mode: --node-dir was validated above and is therefore present here.
     assert node_dir is not None
 
-    # Read incoming envelope from stdin
+    if args.serve:
+        # Resident mode: this process answers many turns and exits on shutdown or end of stdin.
+        return serve_turn_mode(
+            node_id=node_id,
+            role=role,
+            node_dir=node_dir,
+            topology_ctrl=topology_ctrl,
+            constrained_decoding=args.constrained_decoding,
+        )
+
+    # One-shot turn mode: read the incoming envelope from stdin, answer once, exit.
     stdin_content = sys.stdin.read().strip()
-
-    if not stdin_content:
-        # Initial turn 0 request: emit seed payload
-        seed_data = load_seed_payload(node_dir)
-        # Ensure sender matches node_id
-        seed_data["sender"] = node_id
-        seed_data["topologyCtrl"] = topology_ctrl.to_dict()
-        seed_data["datasetId"] = topology_ctrl.dataset_id
-        envelope = Envelope.from_dict(seed_data)
-    else:
-        incoming_data = json.loads(stdin_content)
-        incoming_envelope = Envelope.from_dict(incoming_data)
-
-        if incoming_envelope.turn == 0:
-            # Emit seed payload
-            seed_data = load_seed_payload(node_dir)
-            seed_data["sender"] = node_id
-            seed_data["topologyCtrl"] = topology_ctrl.to_dict()
-            seed_data["datasetId"] = topology_ctrl.dataset_id
-            envelope = Envelope.from_dict(seed_data)
-        else:
-            envelope = generate_node_response(
-                node_id=node_id,
-                role=role,
-                node_dir=node_dir,
-                incoming=incoming_envelope,
-                constrained_decoding=args.constrained_decoding,
-            )
-            # Propagate or preserve topologyCtrl and datasetId
-            envelope.topologyCtrl = topology_ctrl.to_dict()
-            envelope.datasetId = topology_ctrl.dataset_id
+    envelope = build_turn_response(
+        node_id=node_id,
+        role=role,
+        node_dir=node_dir,
+        topology_ctrl=topology_ctrl,
+        stdin_content=stdin_content,
+        constrained_decoding=args.constrained_decoding,
+    )
 
     # Print output envelope JSON to stdout
     print(json.dumps(envelope.to_dict(), indent=2))
