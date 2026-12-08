@@ -27,20 +27,14 @@ cache/
 datasets/*
 topologies/*
 
-# Shipped datasets: the three federated node payloads and the multilingual
-# companion corpus with its tools.
+# Shipped datasets: the three federated node payloads.
 !datasets/agente_alfa/
 !datasets/agente_beta/
 !datasets/arbitro_logico/
-!datasets/multilingual/
 
 # Shipped topology document, read by tests/test_federation.py.
 !topologies/federated_mesh.json
 
-# Dataset companion folder: corpus and tools are versioned here,
-# training outputs stay local. These two rules apply inside the re-included folder.
-datasets/multilingual/checkpoints/
-datasets/multilingual/_smoke/
 .venv*/
 venv/
 

@@ -111,8 +111,8 @@ interface, the linters and the star imports agree on the contract.
 
 ### 1.6 `tokenizer.py` - Vocabulary Learned From the Corpus, Not Imported
 
-The pure model track (see `doc/PURE_MODEL_ROADMAP.md` and `datasets/multilingual/README.md`) needs a
-subword vocabulary that is **trained on this corpus** with no pretrained artifact anywhere.
+The model track needs a subword vocabulary that is **trained on this corpus** with no
+pretrained artifact anywhere.
 `tokenizer.py` implements that vocabulary, format id `lingologos-bpe-1`, in plain Python: no
 `from_pretrained` call exists in this repository and the file has no dependency outside the
 standard library.
@@ -133,9 +133,10 @@ standard library.
   frequency, ties broken by the pair itself in ascending order, is appended repeatedly until the
   target size is reached, no mergeable pair is left, or the best pair falls below `min_frequency`.
   `stop_reason` records which case happened.
-- **Measured behaviour on the shipped corpus** (`python datasets/multilingual/tools/train_tokenizer.py`, gate
-  output in `datasets/multilingual/checkpoints/tokenizer/metrics.json`): 72,840 training texts and 5,214,389
-  pre-tokenized units give 1,578 word types and 3,040,076 atomic units (268 atomic types), and the
+- **Measured behaviour on the multilingual corpus** (the 13,490 texts published as the dataset
+  `tailot/lingologos-life`; gate output recorded during the vocabulary training run): 72,840 training
+  texts and 5,214,389 pre-tokenized units give 1,578 word types and 3,040,076 atomic units (268 atomic
+  types), and the
   vocabulary **saturates at 3,921 entries with 3,578 merges** (`stop_reason: no mergeable pair
   left`). A target of 8,000 to 32,000 pieces, as usually written for text models, is not reachable
   on this corpus: the requested range is above saturation, so the honest number is the saturation
@@ -157,7 +158,7 @@ module, so it is importable and testable before any network exists.
   53 operator names, the leaf tags and leaf payloads). `TokenStreamMask` lifts it to the vocabulary
   of section 1.6, emitting the canonical protocol `<RULE_START> s1 s2 ... sn <RULE_END> <EOS>` with
   exactly one space token between two symbols.
-- **Why the automaton is prefix-deterministic.** The arities live in `datasets/multilingual/templates/operators.json`
+- **Why the automaton is prefix-deterministic.** The arities live in the operator registry
   and every operator name has fixed arity, so after the symbol that follows `(` the number of
   remaining children is known and with it every closing bracket of that subtree. A leaf is `[`
   followed by a tag and payload tokens whose admissible lengths come from a *shape profile* learned
@@ -176,8 +177,8 @@ module, so it is importable and testable before any network exists.
   narrower than the vocabulary, or a batch of logits, is a hard error rather than a silent slice.
   `<RULE_END>` is offered *only* when the automaton is complete, and after it only `<EOS>`; the
   automaton never offers a second root.
-- **Measured behaviour** (`python datasets/multilingual/tools/verify_masking.py --refine`, gate output in
-  `datasets/multilingual/checkpoints/masking/masking_metrics.json`): mask alphabet 53 operators, 136 leaf tags,
+- **Measured behaviour on the same corpus** (gate output recorded during the mask specification run):
+  mask alphabet 53 operators, 136 leaf tags,
   75 payload tokens, leaf length profile `{1: 135, 2: 1}`, 268 vocabulary tokens for the masked
   alphabet. `M1` held-out algebra: 1,350 of 1,350 accepted. `M2` negative controls: 16,350 mutated
   streams, 16,350 refused against an **independent** oracle that reuses `logic_map.is_well_bracketed`,
@@ -187,10 +188,10 @@ module, so it is importable and testable before any network exists.
   streams, 300 valid trees and 300 well bracketed. `M4` 52 distinct operator/arity pairs observed in
   the corpus agree with the registry, 0 mismatch (of 53 registered operators, one never occurs in the
   corpus). `M5` token protocol: 67,190 gold decisions on the held-out split, 67,190 accepted, closing
-  marker forced at completeness 1,350 times, premature closing marker offered 0 times. With
-  `--refine` the extra restriction "which child kind sits at which position" is learned from the
-  training split only (83 refined `(operator, position)` pairs) and the held-out split is still fully
-  accepted, so the refinement is sound and not over-fitted to the test data.
+  marker forced at completeness 1,350 times, premature closing marker offered 0 times. The refinement
+  pass adds the extra restriction "which child kind sits at which position", learned from the training
+  split only (83 refined `(operator, position)` pairs); the held-out split is still fully accepted, so
+  the refinement is sound and not over-fitted to the test data.
 - **The constraint is portable.** `to_spec()` serializes the automaton: operator arities, the leaf forms
   with their payload token ids, the leaf tag tokens, the observed child kinds keyed `NAME <position>`,
   and the leaf length bound. `AlgebraMask.from_spec` rebuilds an identical automaton from that JSON and
@@ -265,8 +266,7 @@ test suite asserts that an archive whose format name is not `lingologos-transfor
 ### 1.9 `training.py` - Masked Supervision, Schedules and Constrained Decoding
 
 `training.py` connects the corpus, the automaton and the network. It holds no hyperparameter policy of
-its own: the script `datasets/multilingual/tools/train_model.py` owns the command line, this module owns the
-arithmetic.
+its own: a training driver owns the command line, this module owns the arithmetic.
 
 - **Examples and labels.** `AlgebraExample(identifier, source_text, symbols, language, domain,
   logic_family)` is one supervised pair; `protocol_of` builds `<RULE_START> ... <EOS>`;
@@ -464,15 +464,16 @@ separates executed from declared claim by claim.
 - The federated Git transport of section 13.5 shells out to `git`, an external program that must be on
   the `PATH` for a node declaring `"transport": "git"`; no other Python package is involved.
 - Optional, used only when publishing: `huggingface_hub >= 0.23.0`, installed with
-  `pip install -e ".[publish]"`. `datasets/multilingual/tools/publish_to_hub.py` imports it inside the upload step and
-  nowhere else, so building a release folder needs no Hub package and no network access.
+  `pip install -e ".[publish]"`. The dataset publishers under `datasets/*/tools/publish_dataset.py`
+  import it inside the upload step and nowhere else, so building a release folder needs no Hub
+  package and no network access.
 - The `asic_chip/` track of section 1.10 adds no dependency at all: its generator uses only the Python
   standard library and its gates run inside `pytest`. The tools that would take it further, Verilator,
   Icarus Verilog, Yosys and the sky130A PDK, are external programs and none is installed in the
   checkout where this track was written. OpenLane is the exception in form: `pip install openlane`
   gets version 2, which drives the tools of every step inside containers, and its compiled
   dependencies limit the interpreter of that environment to 3.12 or older on this platform. None of
-  them is installed here. Section 2.5 gives the commands and marks what was actually run.
+  them is installed here. Section 2.4 gives the commands and marks what was actually run.
 
 Installation:
 ```bash
@@ -518,42 +519,7 @@ The repository includes `.github/workflows/ci.yml` running pytest and the synthe
 That floor is the reason the isolation gate has two readers: `tomllib` is standard library only from 3.11 on, and the gate parses `pyproject.toml` on every interpreter in the matrix, so it falls back to `tomli` under the marker `python_version < "3.11"`.
 Section 16.6 records the other thing that matrix needs, the native libraries Qt loads on Linux and the `QT_QPA_PLATFORM=offscreen` the workbench tests run under.
 
-### 2.4 The `datasets/multilingual/` Companion Folder and its Release
-
-`datasets/multilingual/` is a companion folder: it holds a synthetic multilingual corpus (Italian, English, French, Spanish, German) built from 50 sentence templates over five everyday domains, plus the small scripts that generate, validate, and learn from it. Nothing under `src/` reads it while the engine runs, and nothing in it changes the Dyck-2 engine: the bracket algebra it stores uses the same terminal alphabet as `src/neuro_symbolic`, which is why the trainer entry points reuse the existing parser, trainer, grammar and verifier modules unchanged.
-
-Corpus and tools are versioned in this repository. The packaged files are published as GitHub Release assets under incrementing tags: the first release is `dataset-v1`, the next ones continue as `dataset-v2`, `dataset-v3` and so on (`https://github.com/tailot/LingoLOGOS/releases/latest` always points at the newest). A release carries `lingologos-dataset.zip` (data, chat pairs, corpus, configs, templates, tools), `grammar.json`, `grammar.yaml`, `DatasetGrammar.gf`, `grammar-metrics.json`, `tokenizer.json`, `tokenizer-metrics.json`, `masking-metrics.json` and `dataset-stats.json`. The files are free to download. `.github/workflows/dataset.yml` produces them in three stages: consistency check plus tokenizer and mask gates, grammar induction, and the release itself.
-
-The corpus folder sits at `datasets/multilingual/` and the orchestrator workspace keeps its own per-node folders (`datasets/<node_id>/`) beside it. The orchestrator resolves only the node ids declared in `config/topology.json`, so the corpus folder is never taken for a node. Path resolution is not positional either: every tool in `datasets/multilingual/tools/` starts from its own file and walks up until it finds the corpus marker `templates/operators.json` and the project root marker `pyproject.toml` with its `src` tree, so the corpus can be relocated without touching any source. `datasets/multilingual/tools/corpus_paths.py` implements that probe, exposes `repo_root`, `corpus_root` and `bootstrap`, and accepts the `LINGOLOGOS_REPO_ROOT` and `LINGOLOGOS_DATASET_ROOT` overrides, raising `CorpusPathsError` when an override does not carry the expected marker instead of reading another corpus silently. `tests/test_evaluation_tools.py` and `tests/test_hub_package.py` discover the tools under `datasets/*/tools` for the same reason.
-
-The learning and checking entry points of that folder, all thin wrappers over the modules documented
-above. The first four are model-free, the next three build and run the pure network of sections 1.8
-and 1.9, and the last one publishes what they produced:
-
-| entry point | role |
-| --- | --- |
-| `datasets/multilingual/tools/validate_dataset.py` | re-derives every bracket word, pattern and SMT text, and builds all 2,698 logical forms in Z3 |
-| `datasets/multilingual/tools/train_grammar.py` | induces the PCFG over the corpus of the dataset with `DifferentiableCYKParser`, `GrammarTrainer`, `PCFGrammar` and `GrammarVerifier` |
-| `datasets/multilingual/tools/train_tokenizer.py` | learns the byte-pair vocabulary of section 1.6 from the training split only, derives the protected alphabet from the operator registry, and runs gates `T1`-`T5` on all three splits |
-| `datasets/multilingual/tools/verify_masking.py` | builds the automaton of section 1.7 from the registry plus the training split, and runs gates `M1`-`M5` against an independent oracle, including the negative controls and the token-level protocol check |
-| `datasets/multilingual/tools/model_data.py` | shared loader: tokenizer, algebra mask, token mask, examples per split, length profile and hardware probe, so training and evaluation cannot drift apart |
-| `datasets/multilingual/tools/train_model.py` | the training loop of section 1.9 on the real corpus: AdamW with one epoch of warmup and cosine decay, bf16 autocast, masked cross-entropy, per-epoch validation, constrained decoding slice, checkpoints under the git-ignored `datasets/multilingual/checkpoints/model/` |
-| `datasets/multilingual/tools/evaluate_model.py` | gates `E1`, `E2`, `E3`, `E5` on a held-out split: exact-tree accuracy with the per-language, per-domain and per-family breakdown, legality through the independent oracle, the registry plus Z3 audit of the trees the model produced, the invented-number audit, and the mask-ablation pass at identical weights |
-| `datasets/multilingual/tools/publish_to_hub.py` | assembles the release folder `model.safetensors`, `config.json`, `tokenizer.json`, `mask_spec.json`, `metadata.json`, `evaluation_report.json` and the model card `README.md`; refuses a checkpoint whose gate report is not `PASS` unless `--allow-ungated` is given, checks that the reloaded safetensors weights are bit-identical and produce identical logits, records the sha256 of every file, and uploads only when `--upload` is passed and the token is in the environment (`--token-env`, default `HF_TOKEN`). Tested by `tests/test_hub_package.py`, 11 checks |
-| `datasets/multilingual/tools/corpus_paths.py` | not an entry point but the helper the other nine import: finds the corpus root by the `templates/operators.json` marker and the project root by the `pyproject.toml` plus `src` markers, walking up from the file so the folder needs no fixed position, puts both roots and the tools folder on `sys.path`, and accepts the `LINGOLOGOS_DATASET_ROOT` and `LINGOLOGOS_REPO_ROOT` overrides |
-
-There is no chat fine-tuning stage and no third-party model in this repository: the assistant that
-answers in natural language is the pure model described in `doc/PURE_MODEL_ROADMAP.md`. Phases 1 to 4
-of that roadmap are measured, phase 5 is the evaluation script above together with the release
-packaging below, and the verbalization direction is specified but not trained. The trained weights are
-not in the repository either: they are published as `model.safetensors` in the Hugging Face model
-repository `tailot/lingologos-pure-1`, next to the tokenizer, the mask specification, the gate report
-and the model card assembled by `datasets/multilingual/tools/publish_to_hub.py`. Sizing notes for consumer cards, the
-measured saturation of the vocabulary, the measured cost of a 20-epoch run and the full flag
-documentation are in `datasets/multilingual/TRAINING.md` and in `datasets/multilingual/README.md`,
-the README that track ships with itself.
-
-### 2.5 Building and Checking the `asic_chip/` Track
+### 2.4 Building and Checking the `asic_chip/` Track
 
 Every command runs from the repository root, because the file lists in `asic_chip/config.json`,
 in `asic_chip/Makefile` and in `sim/sim_main.cpp` are relative to it.
@@ -755,7 +721,7 @@ To maintain high engineering and academic standards:
 ### 4.3 Repository Hygiene
 - Never commit `*.pyc` bytecode or `__pycache__/` folders.
 - Store trained weights strictly under `artifacts/grammar_weights.pt`; keep `artifacts/metrics.json` next to the grammars so every exported artifact stays auditable. `artifacts/` is version-controlled and is overwritten by each `synthesize.py` run. `tests/test_grammar_artifacts.py` locks that state: it runs the synthesis into a temporary folder and refuses a checkout whose committed grammar JSON, YAML or GF module no longer equals what the current code exports, and it checks the four gates of the report rather than its measured digits, since two runs with the same seed differed there in the eighth significant digit. The folder is load-bearing beyond that track: gate 3 of the ASIC suite reads `artifacts/grammar.json` for the terminal set it compares with the alphabet of the generated automaton.
-- **The two user-facing folders are ignored by default, with the shipped material re-included.** `datasets/` and `topologies/` are the places where a user writes their own material: a corpus folder for a new federated node, a topology document saved by the workbench canvas. The `.gitignore` therefore excludes both folders wholesale (`datasets/*`, `topologies/*`) and brings the shipped material back one entry at a time with negation patterns (`!datasets/agente_alfa/`, `!datasets/agente_beta/`, `!datasets/arbitro_logico/`, `!datasets/multilingual/`, `!topologies/federated_mesh.json`). This is the exclusion technique: the default answer for a new path is "not tracked", so a new dataset or topology never reaches `git status` from the moment it is saved, and a missing negation is a visible omission instead of an accidental commit. Two ordering constraints follow from the last-matching-pattern-wins rule and must be preserved when the file is edited: the negations come after the two folder patterns, and the folder-level rules that keep training outputs local (`datasets/multilingual/checkpoints/`, `datasets/multilingual/_smoke/`) come after the negation that re-includes that folder, because git only descends into a folder it has re-included. Shipping a new dataset or topology therefore takes one extra negation line; a new user dataset or topology takes none. Already tracked files are unaffected by ignore rules, and `tests/test_federation.py` keeps reading `topologies/federated_mesh.json` as before. What ships in the two folders is **example material**, and the documentation says so rather than implying it: the three node payloads are the fixed sample a federated node has to provide, the two topology documents are sample routing matrices over those nodes and not a recommended deployment, and each example dataset track under `datasets/` documents itself in the `README.md` inside its own folder, with its own commands, its measured numbers and its declared limits. Section 7 of `README.md` states the same for the reader of the repository, and a track that is documented that way can be moved, republished or dropped without anything outside its folder noticing.
+- **The two user-facing folders are ignored by default, with the shipped material re-included.** `datasets/` and `topologies/` are the places where a user writes their own material: a corpus folder for a new federated node, a topology document saved by the workbench canvas. The `.gitignore` therefore excludes both folders wholesale (`datasets/*`, `topologies/*`) and brings the shipped material back one entry at a time with negation patterns (`!datasets/agente_alfa/`, `!datasets/agente_beta/`, `!datasets/arbitro_logico/`, `!topologies/federated_mesh.json`). This is the exclusion technique: the default answer for a new path is "not tracked", so a new dataset or topology never reaches `git status` from the moment it is saved, and a missing negation is a visible omission instead of an accidental commit. One ordering constraint follows from the last-matching-pattern-wins rule and must be preserved when the file is edited: the negations come after the two folder patterns, because a pattern placed later in the file overrides an earlier one. Shipping a new dataset or topology therefore takes one extra negation line; a new user dataset or topology takes none. Already tracked files are unaffected by ignore rules, and `tests/test_federation.py` keeps reading `topologies/federated_mesh.json` as before. What ships in the two folders is **example material**, and the documentation says so rather than implying it: the three node payloads are the fixed sample a federated node has to provide, the two topology documents are sample routing matrices over those nodes and not a recommended deployment, and a dataset track kept under `datasets/` documents itself in the `README.md` inside its own folder, with its own commands, its measured numbers and its declared limits. Section 7 of `README.md` states the same for the reader of the repository, and a track that is documented that way can be moved, republished or dropped without anything outside its folder noticing.
 
 ### 4.4 Known Limitations (measured, not asserted)
 1. **Induction from random initialization is not yet solved.** With `--init random` (120 epochs, same optimizer
@@ -786,7 +752,7 @@ To maintain high engineering and academic standards:
 9. **No electrical characterization.** Absolute maximum ratings, supply current ranges and junction temperature limits are not characterized, and the package entry in `asic_chip/config.json` is a declared body chosen to fit 146 signal bits plus the declared power pins, not a purchased part.
 
 ### 4.5 Coverage of the Test Suite
-`tests/` (474 tests collected, 448 of them outside the two ASIC files of section 1.10) locks,
+`tests/` (530 tests collected, 504 of them outside the two ASIC files of section 1.10) locks,
 in particular: the distribution invariant for the parser and for the
 extracted grammar; inside vs Viterbi agreement; post-pruning renormalization against
 `probability_pre_pruning`; disjoint train/test split; the corrected semantics of
@@ -795,7 +761,7 @@ refutation of an over-generating grammar with the witness `(]`; the `gold_rule_f
 isomorphic copy of the gold CNF with renamed non-terminals; and the negative-control generator
 (every control must be outside Dyck-2).
 
-The pure-model track adds two suites. `tests/test_tokenizer.py` (16 tests) locks determinism of the
+The model modules add two suites. `tests/test_tokenizer.py` (16 tests) locks determinism of the
 learned vocabulary, losslessness of the pre-tokenization, the no-merge rule on protected atoms, a
 byte-exact round trip, zero unknown tokens including invisible whitespace and digit runs, one token
 per algebra symbol, rejection of a symbol that only looks atomic (`SCHEDULEX`, `review`), the two
@@ -811,15 +777,6 @@ the gold protocol step by step, the closing marker available only at completenes
 space separator, `-inf` on every inadmissible logit with admissible scores untouched and zero
 probability mass outside the allowed set, and hard errors on a narrower logits vector or a missing
 alphabet symbol.
-
-The release path adds `tests/test_hub_package.py` (11 tests): the safetensors round trip with the tied
-projection restored and counted once, the report that refuses a file whose tensor count does not match
-the distinct storages of the model, refusal of a header from another track, the algebra mask
-specification round trip through JSON and its refusals, the projection of a gate report into the numbers
-the model card prints, refusal of a report that does not read `PASS`, refusal of a checkpoint whose
-vocabulary disagrees with the tokenizer it names, and the assembled folder: every declared artifact
-present, every recorded sha256 verified against the file on disk, stray files from an earlier run left
-out of the manifest.
 
 The node wrapper adds `tests/test_lllayer_text_routing.py` (19 tests): the generic alphabet with and
 without the modifier word, the parity between the turn harness and the query path, the topology
@@ -1368,9 +1325,8 @@ well-formedness while grounding is a property of the scores, not of the automato
    exits with code 2, prints nothing on stdout, and the line lists the declared alternatives, so the
    caller can retry with a valid sentence instead of parsing an invented tree.
 
-**Measured on this host** (CPU, hub package under `datasets/multilingual/checkpoints/hub`, 3921
-tokens, 53 operators, weights loaded in about 0.3 seconds, decode in about 0.3 seconds per sentence;
-the C kernel of section 15.4 is unavailable here, so the numpy fallback of `is_native=False` runs):
+**Measured on this host** (CPU; the C kernel of section 15.4 is unavailable here, so the numpy
+fallback of `is_native=False` runs):
 
 ```bash
 export PYTHONPATH=src
@@ -1382,23 +1338,13 @@ python -m lingologos_orchestrator.lllayer --node-id agente_alfa --node-dir datas
   --topology-config config/topology.json \
   --data "passa da agente alfa ad arbitro logico" --format tree
 ( Transition agente_alfa arbitro_logico )
-
-python -m lingologos_orchestrator.lllayer --node-id agente_alfa --node-dir datasets/agente_alfa \
-  --dataset-root datasets/multilingual \
-  --data "Se la temperatura supera 24 gradi, spegni il condizionatore."
-grammar: dataset
-tree:    ( IF ( BETWEEN [ temperature ] [ celsius 24 ] [ celsius 24 ] ) ( OFF [ air_conditioner ] ) )
-skeleton: (([][][])([]))
-valid:   yes  steps: 47
-model:   datasets/multilingual/checkpoints/hub model.safetensors vocab=3921 operators=53
 ```
 
-The third example carries the honest caveat. The multilingual decoder maps a sentence straight to a
-tree, and the gate table of section 2.4 measures exact tree 0.9393 over the 675 test rows, 0.835 on
-the `threshold` family, with bracket skeleton 1.0000 and legality 675 out of 675. The decoded tree
-above is therefore legal and grounded, but the operator choice is the model decision, not the
-constraint: `BETWEEN` repeats its argument where the reference tree has a different shape. The mask
-cannot fix that and the formal check stays in the path for exactly this reason.
+The `dataset` route (`--model-package` or `--dataset-root`) is the one a clean checkout cannot run as
+it is: it needs a release package — a tokenizer, a mask specification and weights — under the package
+folder, and no weights are published with this repository. The multilingual corpus it was trained on
+lives outside the versioned tree, published as the dataset `tailot/lingologos-life`, and the route
+runs against a package built locally from the engine modules of sections 1.6 to 1.9.
 
 **Envelope compatibility.** In query mode stdin is read only when it is not a terminal, so an
 interactive shell does not block. If an envelope arrives on stdin, the answer is an envelope:
@@ -1602,7 +1548,7 @@ The bundle suite gives **2687 passed**, in 70.4 s run from inside `datasets/math
 repository root as `python -m pytest datasets/math/tests -q`. Copied outside the repository it gives
 **2676 passed and 1 skipped** in 57.5 s: the eleven end to end tests need the orchestrator package,
 nothing else does. Of those 2687 tests, 1745 belong to the three files of the mental shortcut layer
-described in section 17.6. The repository suite is unchanged at **464 passed and 10 skipped**, because
+described in section 17.6. The repository suite is unaffected by any of it, because
 `testpaths` in `pyproject.toml` stays `["tests"]`.
 
 ### 17.5 Repository integration notes
@@ -1611,14 +1557,9 @@ The tools and tests of the folder resolve `src/` by walking up the ancestors of 
 run from either working directory; that probe replaced two hardcoded parent paths that broke when the
 bundle moved from the repository root into `datasets/math`. No new dependency: `z3-solver` is already
 required by the engine. The folder is not collected by `pytest tests` and adds nothing to
-`pyproject.toml`, `requirements.txt` or the CI matrix; `.github/workflows/dataset.yml` belongs to the
-multilingual track, not to this one. Publishing a change of this folder to the hub is an explicit step
-with the token in the environment, never a side effect of a test run, and `tools/publish_dataset.py` is
-that step. It carries that name rather than `publish_to_hub.py` because the multilingual release builder
-at `datasets/multilingual/tools/publish_to_hub.py` already owns it, and `tests/test_hub_package.py` finds
-that builder by taking the first
-`datasets/*/tools` folder that holds a file of that name: a second file of the same name under
-`datasets/math` gets imported in its place, which two of those tests noticed as a missing attribute. It
+`pyproject.toml`, `requirements.txt` or the CI matrix. Publishing a change of this folder to the hub is
+an explicit step with the token in the environment, never a side effect of a test run, and
+`tools/publish_dataset.py` is that step. It
 counts the 82 files of the staged tree and the 312 corpus rows before touching the network (81 files of
 the folder plus the card that replaces its README; the package marker `lgmath/__init__.py` is kept even
 though it starts with underscores, because a published library without it cannot be imported as a

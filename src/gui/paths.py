@@ -235,9 +235,6 @@ class Workspace:
         found["grammar"] += self._collect(self.datasets_dir, GRAMMAR_SUFFIXES, "grammar", depth=3)
         found["formal"] += self._collect(self.datasets_dir, FORMAL_SUFFIXES, "formal", depth=3)
         found["dataset"] += self._collect(self.datasets_dir, DATASET_SUFFIXES, "dataset", depth=3)
-        found["corpus"] += self._collect(
-            self.datasets_dir / "multilingual" / "corpus", (".txt",), "corpus", depth=2
-        )
         found["transcript"] += self._collect(
             self.runtime_state_dir, TOPOLOGY_SUFFIXES, "transcript", depth=2
         )

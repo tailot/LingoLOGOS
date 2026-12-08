@@ -7,6 +7,7 @@ Published resources of this project, with what they are:
 | Link | Type | Category |
 | :--- | :--- | :--- |
 | https://huggingface.co/datasets/tailot/lingologos-math | Topology | math |
+| https://huggingface.co/datasets/tailot/lingologos-life | Corpus | multilingual |
 | https://huggingface.co/datasets/tailot/lingologos-geometry | Topology | geometry |
 | https://huggingface.co/datasets/tailot/lingologos-physics | Topology | physics |
 | https://huggingface.co/datasets/tailot/lingologos-struc | Topology | struc |
@@ -267,8 +268,6 @@ documentation cannot drift away from the code). Its contract:
 │   ├── test_masking.py            # Legal language, refused mutations, logits mask, protocol markers
 │   ├── test_model.py              # Config guards, causality, embedding tying, initialization schema, save and load
 │   ├── test_training.py           # Admissible-set table, masked CE, schedules, constrained overfit proof
-│   ├── test_evaluation_tools.py   # Gate arithmetic of the checkpoint evaluator (accuracy and audits)
-│   ├── test_hub_package.py        # safetensors round trip, mask specification, gate refusal, release folder
 │   ├── test_verification.py       # Z3 certificate (UNSAT) and refutation of over-generating grammars
 │   ├── test_workbench_paths.py    # Workspace discovery and the artifact roles read from the tree
 │   ├── test_workbench_profile.py  # Workspace profile overrides, features switched off, YAML topologies
@@ -292,8 +291,7 @@ documentation cannot drift away from the code). Its contract:
 ├── datasets/                      # Ignored by default, the shipped folders are re-included
 │   ├── agente_alfa/               # Example corpus, SMT ontology, and GF grammar for node
 │   ├── agente_beta/
-│   ├── arbitro_logico/
-│   └── <track>/                   # Example dataset tracks: own README, own tools, own numbers
+│   └── arbitro_logico/
 ├── src/
 │   ├── lingologos_orchestrator/   # Distributed multi-instance orchestrator (RFC LingoLOGOS-MULTI-ORCH-v1)
 │   │   ├── cli.py                 # CLI entrypoint for lingologos-orchestrator
@@ -318,11 +316,7 @@ provide: a corpus of sentences, an SMT ontology and a GF grammar, kept small on 
 orchestrator, the federation tests and the workbench always have the same fixed thing to route.
 `config/topology.json` and `topologies/federated_mesh.json` are examples in the same sense: the first is
 the three node routing matrix the local sessions run with, the second is the same three nodes reached
-over the local and the Git transports, and neither one is a recommended deployment. Alongside them the
-repository carries self contained example dataset tracks under `datasets/`, one folder per track: each
-track documents itself in the `README.md` inside its own folder, states the commands that rebuild it, the
-numbers that were measured and the limits that were found, and nothing outside the folder needs to know
-about it. The point of all this material is that every gate, metric and command line in this file has
+over the local and the Git transports, and neither one is a recommended deployment. The point of all this material is that every gate, metric and command line in this file has
 something real to run against; the system itself is the engine, the ASIC track and the workbench.
 
 `datasets/` and `topologies/` are also the two folders where a user writes their own material, a corpus
@@ -332,10 +326,9 @@ exclusion technique: `datasets/*` and `topologies/*` ignore everything, and one 
 folder, plus the line for the one shipped topology document, brings the versioned material back. A dataset
 or a topology you create is therefore never tracked and never shows up in `git status`, with no edit of
 the file needed; shipping an example dataset or topology with the repository takes one extra negation
-line. Section 4.3 of `doc/TECHNICAL_DOCUMENTATION.md` states the same policy and the two ordering
-constraints it depends on.
+line. Section 4.3 of `doc/TECHNICAL_DOCUMENTATION.md` states the same policy and the ordering constraint it depends on.
 
-An example track is self contained on purpose. Its tools resolve the corpus and the engine by walking up
+A dataset track is self contained on purpose. It documents itself in the `README.md` inside its own folder, states the commands that rebuild it and the numbers that were measured, and its tools resolve the corpus and the engine by walking up
 from their own file instead of assuming where the folder sits, so a track can be moved, renamed, published
 on its own or dropped, and whatever it learns or regenerates stays inside its own folder, out of git: the
 repository carries the code and the data that rebuild those outputs, never the outputs themselves. The
@@ -391,7 +384,7 @@ $$A \to a:\ \delta = e(a),\ m = e(a) \qquad A \to B\,C:\ \delta = \delta_B + \de
 | **Selectivity (negative controls)** | `verify_negative_controls` | 100% rejection of 200 non-Dyck strings | **PASS (200/200)** |
 | **Rule induction quality** | `gold_rule_f1` | $F_1 \ge 0.90$ under NT alignment | **PASS (1.000)** |
 | **Language inclusion** | Z3 SMT Solver | **UNSAT** on certificate $+ \neg G$ | **PASS (UNSAT)** |
-| **Unit / integration tests** | pytest | All tests PASSED | **PASS (464 passed, 10 skipped)** |
+| **Unit / integration tests** | pytest | All tests PASSED | **PASS (521 passed, 9 skipped)** |
 
 ---
 
@@ -531,8 +524,8 @@ pytest -v tests/
 ```
 The suite also carries the gates of the ASIC track described in section 11: `tests/test_asic_compiler.py`
 recomputes every numeric claim in `asic_chip/` from the committed files and
-`tests/test_asic_core_firmware.py` emulates the core firmware, and `tests/test_grammar_artifacts.py` re-runs the synthesis and compares the committed formal outputs, so 448 tests pass in this
-checkout with no HDL tool on the host (473 collected, one skipped for a missing optional artifact). The ASIC steps that do need an external tool are
+`tests/test_asic_core_firmware.py` emulates the core firmware, and `tests/test_grammar_artifacts.py` re-runs the synthesis and compares the committed formal outputs, so 521 tests pass in this
+checkout with no HDL tool on the host (530 collected, nine skipped for optional extras and checkpoint folders the index does not carry). The ASIC steps that do need an external tool are
 documented in `asic_chip/doc/build_instructions.md`: Verilator 5.054 linted and simulated the
 design inside the image `verilator/verilator:latest`, OpenLane 2.3.10 with the sky130A PDK ran
 two complete place and routes in WSL Ubuntu, and Icarus Verilog has never run here. The
@@ -543,7 +536,6 @@ topology switch of section 13 is covered by `make -f asic_chip/Makefile lint-top
 Tests and formal verification run automatically on push or pull requests via `.github/workflows/ci.yml` across Python **3.10**, **3.11**, and **3.12**.
 The workbench tests build real Qt widgets, so that pipeline installs the native libraries Qt needs to load (`libegl1`, `libgl1`, `libglib2.0-0`, font config, `libxkbcommon-x11-0` and the `libxcb-*` pieces) and sets `QT_QPA_PLATFORM=offscreen`, which paints them in memory and never opens a window. On a host where the Qt runtime still cannot load, the modules that build widgets skip with the reason they hit, and the filesystem, model and isolation tests of the workbench keep running.
 The matrix reaches down to 3.10 while `tests/test_workbench_isolation.py` reads `pyproject.toml`, and `tomllib` only exists from 3.11 on: that module imports it through a fallback to `tomli`, and `requirements.txt` plus the `dev` extra carry `tomli` under a `python_version < "3.11"` marker, so 3.10 installs it and newer interpreters do not.
-The companion pipeline `.github/workflows/dataset.yml` belongs to one example dataset track rather than to the engine: it runs the gates of that track (corpus consistency, the vocabulary gates, the decoding mask gates, grammar induction) and publishes the release that carries its artifacts, and the README inside that track states when it runs and what it publishes.
 The ASIC gates run inside `pytest -v tests/` and therefore in CI, because they are pure Python; the Verilator and OpenLane steps are not in CI, and `asic_chip/doc/verification_report.md` states that as a limit on what is verified.
 
 ---
@@ -591,7 +583,7 @@ refuses to start a place and route until `--check` passes, which is what keeps a
 
 ### 11.3 Verification status, executed against not run
 
-`python -m pytest -v tests/` in this checkout: **464 passed, 10 skipped**, zero failures, zero errors. The ten skips are optional extras and checkpoint folders that `.gitignore` keeps out of the index, so they skip on a fresh clone as well. The synthesis that `tests/test_grammar_artifacts.py` performs once per session accounts for about 15 s of that wall time.
+`python -m pytest -v tests/` in this checkout: **521 passed, 9 skipped**, zero failures, zero errors. The nine skips are optional extras and checkpoint folders that `.gitignore` keeps out of the index, so they skip on a fresh clone as well. The synthesis that `tests/test_grammar_artifacts.py` performs once per session accounts for about 15 s of that wall time.
 Twenty six of those tests target the ASIC tree: twenty in `tests/test_asic_compiler.py`
 and six in `tests/test_asic_core_firmware.py`, plus the helper model in
 `tests/asic_reference_model.py` that recomputes the dot product, the GF field, the clause
@@ -821,10 +813,9 @@ tree` is the scripting form, `--format report|json` print the evidence (mentione
 positions, candidate routes, the decoded route, package statistics), and when an envelope is piped on
 stdin the answer is an envelope carrying the tree in `payload.abstractSyntaxTree` with the evidence
 under `volatileState.grammarRoute`, so the turn protocol described above still holds. The dataset
-route loads the torch weights only when it is selected, and it inherits what the model it reads can
-actually do: the gates those weights passed travel with their release, and the README of the track that
-published them states the accuracy, the families where it is weaker and what the model does not do, which
-is why the formal check stays in the path.
+route loads the torch weights only when it is selected, and the answer inherits whatever the model
+inside the package can actually do, which is why the formal check stays in the path whatever package
+it reads.
 Section 15.8 of `doc/TECHNICAL_DOCUMENTATION.md` states the invariants and the measured commands.
 
 ---

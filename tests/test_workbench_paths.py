@@ -28,10 +28,11 @@ from gui.paths import (
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 # Roles that only ever come from tracked sources, so they must exist in any checkout.
+# The corpus role is not one: the workbench still knows the role, but no tracked
+# source fills it, so a fresh checkout scans it empty.
 TRACKED_ROLES = (
     "topology",
     "dataset",
-    "corpus",
     "grammar",
     "formal",
     "rtl",

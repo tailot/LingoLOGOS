@@ -2,10 +2,10 @@
 
 Nothing in this module is read from a checkpoint of somebody else: every weight
 comes from a stochastic draw that :func:`apply_initialization` performs, and the
-vocabulary is the one learned by :mod:`neuro_symbolic.tokenizer`. The architecture
-follows ``doc/PURE_MODEL_ROADMAP.md``: six encoder layers and six decoder layers,
-eight attention heads, ``d_model`` 512, feed-forward width 2048, dropout 0.1,
-learned absolute positions sized from the measured sequence lengths.
+vocabulary is the one learned by :mod:`neuro_symbolic.tokenizer`. The architecture is
+six encoder layers and six decoder layers, eight attention heads, ``d_model`` 512,
+feed-forward width 2048, dropout 0.1, learned absolute positions sized from the
+measured sequence lengths.
 
 The network is deliberately unaware of the algebra. Legality of the output is
 enforced outside it, by the decoding mask of :mod:`neuro_symbolic.masking`, so this
@@ -279,7 +279,7 @@ class EncoderDecoderModel(nn.Module):
 
     # -- reporting --------------------------------------------------------
     def parameter_breakdown(self) -> Dict[str, int]:
-        """Totals split the way the roadmap budgets them."""
+        """Totals split the way the architecture budgets them."""
         def total(modules: Iterable[nn.Module]) -> int:
             return sum(int(p.numel()) for module in modules for p in module.parameters())
 
