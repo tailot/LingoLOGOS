@@ -7,11 +7,10 @@ Published resources of this project, with what they are:
 | Link | Type | Category |
 | :--- | :--- | :--- |
 | https://huggingface.co/datasets/tailot/lingologos-math | Topology | math |
-| https://huggingface.co/datasets/tailot/lingologos-life | Corpus | multilingual |
 | https://huggingface.co/datasets/tailot/lingologos-geometry | Topology | geometry |
 | https://huggingface.co/datasets/tailot/lingologos-physics | Topology | physics |
 | https://huggingface.co/datasets/tailot/lingologos-struc | Topology | struc |
-| https://huggingface.co/datasets/tailot/lingologos-time | Topology | productivity |
+| https://huggingface.co/datasets/tailot/lingologos-life | Topology | productivity |
 | https://huggingface.co/datasets/tailot/lingologos-3d2d | Topology | computer vision |
 | https://huggingface.co/datasets/tailot/lingologos-refinge | Topology | languages |
 | https://huggingface.co/datasets/tailot/lingologos-codex | Topology | software-engineering |
