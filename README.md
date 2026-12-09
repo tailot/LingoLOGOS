@@ -843,7 +843,7 @@ lllayer --topology-config datasets/genesis/topology.json
 lllayer interactive query mode
 grammar: auto   format: tree
 topology: lingologos-genesis-01, 10 nodes, 10 declared routes
-commands: /help /routes /nodes /reply /format /esc
+commands: /help /routes /nodes /reply /ask /format /esc
 
 > passa dal domain math al reader b
 ( Transition domain_math reader_b )
@@ -854,6 +854,12 @@ reply from reader_b (turn 1):
   abstractSyntaxTree: StateUpdate (Step 1) (Node reader_b)
   recipient: domain_math
   z3Status: no_assertions
+
+> /ask quanto fa 1/2 + 1/3
+gateway answer (direct path, 0.12 s):
+  reply: Il motore ha risposto: 5/6 (= 0.833333333333)
+  state: ANSWERED   engine: VERIFIED   assurance: 2/2   engine_assurance: 3
+  engine: math direct answered in-process via the package pipeline.run of math
 
 > /routes
 intake            -> closer
@@ -873,7 +879,12 @@ spelling, so a typo in one of ten node ids costs one retype instead of a guess. 
 other half of a routing: the envelope the target node really answers with — natural language, AST
 and the verdict computed on the assertions that reached it. A free sentence carries no assertions,
 so the honest verdict is `no_assertions`; the node never fabricates a SAT verdict nobody ran.
-Section 7.8 of `doc/TECHNICAL_DOCUMENTATION.md` states the invariants and the measured commands.
+`/ask` is the other half of a session: it asks the gateway bundle a question and shows the answer its
+engines really computed, found by capability and not by name, answered in-process when the bundle's
+adapter folder allows it and through the bundled subprocess ask otherwise — `--no-gateway-inline` keeps
+every ask the subprocess. Section 7.8 of `doc/TECHNICAL_DOCUMENTATION.md` states the invariants and the
+measured commands, and section 7.10 states the gateway bridge: its capability contract, its shape guard
+and its honest fallback.
 
 ---
 

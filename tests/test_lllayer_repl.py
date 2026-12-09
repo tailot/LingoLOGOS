@@ -124,7 +124,7 @@ def test_repl_reports_an_unknown_command_and_keeps_serving():
 def test_repl_help_lists_the_internal_commands():
     result = session(["/help", "/esc"])
     assert result.returncode == 0
-    for command in ("/routes", "/nodes", "/reply", "/format", "/esc"):
+    for command in ("/routes", "/nodes", "/reply", "/ask", "/format", "/esc"):
         assert command in result.stdout
 
 
@@ -210,6 +210,39 @@ def test_repl_reply_rejects_extra_arguments():
     result = session(["/reply a b", "/esc"])
     assert result.returncode == 0
     assert "usage: /reply [node_id]" in result.stderr
+
+
+# ---------------------------------------------------------------------------
+# The /ask command: the gateway bundle answers with its real verdict
+# ---------------------------------------------------------------------------
+def test_repl_ask_without_a_question_reports_usage():
+    result = session(["/ask", "/esc"])
+    assert result.returncode == 0
+    assert "usage: /ask <question>" in result.stderr
+
+
+def test_repl_ask_on_a_topology_without_a_gateway_is_refused_honestly():
+    result = session(["/ask quanto fa 1/2 + 1/3", "/esc"])
+    assert result.returncode == 0
+    # The discovery walks up from the declared executable and finds no bundle that
+    # carries the gateway capability: the session says so and keeps serving.
+    assert "no package carrying the gateway capability" in result.stderr
+    assert "gateway answer" not in result.stdout
+
+
+def test_repl_ask_shows_the_real_genesis_answer():
+    result = run_lllayer(
+        ["--interactive", "--topology-config", str(GENESIS_TOPOLOGY_FILE)],
+        stdin_text="/ask quanto fa 1/2 + 1/3\n/esc\n",
+    )
+    assert result.returncode == 0
+    assert "gateway answer" in result.stdout
+    assert "5/6 (= 0.833333333333)" in result.stdout
+    assert "engine: VERIFIED" in result.stdout
+    assert "answered in-process" in result.stdout
+    # The discovery report goes to stderr, and the engine really answered in-process.
+    assert "carries the capability" in result.stderr
+    assert "answered in-process via the package pipeline.run of math" in result.stderr
 
 
 # ---------------------------------------------------------------------------

@@ -396,6 +396,11 @@ def main() -> int:
         help="Never start the interactive REPL: keep the classic one-shot behaviour even on a terminal.",
     )
     parser.add_argument(
+        "--no-gateway-inline",
+        action="store_true",
+        help="Keep the /ask engine calls as the bundled subprocess asks: never call an engine in-process.",
+    )
+    parser.add_argument(
         SERVE_FLAG,
         action="store_true",
         help=(

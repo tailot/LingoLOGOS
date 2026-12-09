@@ -16,12 +16,20 @@ target node answers with, built by the same :func:`generate_node_response` the
 turn mode uses. The verdict it carries is the one the node actually computed
 on the assertions that reached it, so a free sentence is honestly reported as
 "no_assertions" instead of a SAT verdict nobody ran.
+
+The /ask command is the other half of a session: it asks the gateway bundle of
+the loaded topology a question in this process and shows the real answer the
+engines computed. An engine is called in-process when the bundle offers a way
+that carries the direct verdict shape, and through the bundled subprocess ask
+otherwise; the report of the session says which of the two served (see
+:mod:`lingologos_orchestrator.gateway_bridge`).
 """
 
 import difflib
 import json
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -37,6 +45,7 @@ from .lllayer_text import (
     route_text,
 )
 from .node_reply import NO_ASSERTIONS_STATUS, generate_node_response
+from .gateway_bridge import GatewayBridge, GatewayBridgeError
 
 #: Prompt shown at the REPL. It is printed only on a real terminal, so a
 #: scripted session that pipes its lines gets clean answer-only output.
@@ -48,6 +57,7 @@ HELP_LINES = (
     "/routes         list the declared routes of the loaded topology",
     "/nodes          list the declared node ids",
     "/reply [node]   show the envelope the target node answers with",
+    "/ask <question> ask the gateway a question and show the engine answer",
     "/format SHAPE   switch the answer shape: tree, report or json",
     "/esc            leave the session (end of stdin and Ctrl+C do the same)",
     "any other line  a sentence to route through the loaded grammar",
@@ -108,7 +118,62 @@ def print_banner(binding: Optional[TopologyBinding], grammar: str, output_format
         )
     else:
         print("no topology loaded: /routes and /nodes need --topology-config PATH")
-    print("commands: /help /routes /nodes /reply /format /esc")
+    print("commands: /help /routes /nodes /reply /ask /format /esc")
+
+
+def print_gateway_answer(outcome, inlined, seconds, output_format):
+    """Prints the answer of one gateway session: the reply, the verdict, and the route.
+
+    The route lines are the honest part: they name the way every engine that
+    answered in-process was called, and say so when every ask ran the bundled
+    subprocess ask instead.
+    """
+    final = outcome.get("final")
+    if not isinstance(final, dict):
+        final = {}
+    if output_format == "json":
+        route = {domain + " " + path: label for (domain, path), label in inlined.items()}
+        print(json.dumps({
+            "question": str(outcome.get("question") or ""),
+            "path": str(outcome.get("path") or "direct"),
+            "reply": str(outcome.get("reply") or ""),
+            "final": final,
+            "in_process": route,
+            "seconds": seconds,
+            "detected": bool(outcome.get("detected")),
+        }, indent=2))
+        return
+    print("gateway answer (" + str(outcome.get("path") or "direct") + " path, "
+          + format(seconds, ".3f") + " s):")
+    reply = str(outcome.get("reply") or "")
+    if reply:
+        lines = reply.splitlines() or [""]
+        print("  reply: " + lines[0])
+        for extra in lines[1:]:
+            print("    " + extra)
+    if final:
+        # The chain reports its own state; the engine status and the two assurance
+        # numbers sit next to it, so a reader sees which of the two is doing the work.
+        parts = ["  state: " + str(final.get("state") or final.get("status") or "")]
+        if final.get("engine_status"):
+            parts.append("engine: " + str(final.get("engine_status")))
+        if final.get("assurance") not in (None, ""):
+            assurance = str(final.get("assurance"))
+            ceiling = str(final.get("ceiling") or "")
+            parts.append("assurance: " + assurance + ("/" + ceiling if ceiling else ""))
+        if final.get("engine_assurance") not in (None, ""):
+            parts.append("engine_assurance: " + str(final.get("engine_assurance")))
+        print("   ".join(parts))
+        answer = str(final.get("answer_text") or final.get("answer") or "")
+        if answer:
+            print("  answer: " + answer)
+    if inlined:
+        for (domain, path), label in sorted(inlined.items()):
+            print("  engine: " + domain + " " + path + " answered in-process via " + label)
+    else:
+        print("  engines: every ask ran the bundled subprocess ask")
+    if outcome.get("detected"):
+        print("  detected: the engines note findings about their own verdict")
 
 
 def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
@@ -143,6 +208,9 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
     # The last routed line and its result, kept so /reply can answer the target node
     # with the sentence the session just routed. None until the first successful route.
     last_route = None
+    # The gateway bridge of the session, built lazily at the first /ask: discovery
+    # imports the bundle of the topology, so a session that never asks pays nothing.
+    gateway = None
     while True:
         try:
             line = input(PROMPT if show_prompt else "")
@@ -224,6 +292,43 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
                         + "\n  recipient: " + str(reply.recipient)
                         + "\n  z3Status: " + reply.payload.smtConstraints.z3Status
                     )
+                continue
+            if command == "/ask":
+                parts = line.split(None, 1)
+                if len(parts) < 2 or not parts[1].strip():
+                    print("lllayer: usage: /ask <question>", file=sys.stderr)
+                    continue
+                if not args.topology_config:
+                    print("lllayer: /ask needs --topology-config PATH: the gateway comes "
+                          "from the topology", file=sys.stderr)
+                    continue
+                if gateway is None:
+                    try:
+                        gateway = GatewayBridge(
+                            args.topology_config,
+                            inline=not getattr(args, "no_gateway_inline", False),
+                        )
+                        gateway.open()
+                    except GatewayBridgeError as error:
+                        print("lllayer: " + str(error), file=sys.stderr)
+                        continue
+                    for entry in gateway.report:
+                        print("lllayer: " + entry, file=sys.stderr)
+                # Routing facts land in the report while the session runs: print the
+                # new lines once the question has been answered.
+                reported = len(gateway.report)
+                question = parts[1].strip()
+                started = time.time()
+                try:
+                    outcome = gateway.run(question)
+                except Exception as error:
+                    print("lllayer: the gateway session failed: " + type(error).__name__
+                          + ": " + str(error), file=sys.stderr)
+                    continue
+                for entry in gateway.report[reported:]:
+                    print("lllayer: " + entry, file=sys.stderr)
+                print_gateway_answer(outcome, gateway.inlined,
+                                     round(time.time() - started, 3), output_format)
                 continue
             if command == "/format":
                 parts = line.split()

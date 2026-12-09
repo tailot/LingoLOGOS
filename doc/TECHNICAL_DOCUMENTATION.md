@@ -802,14 +802,24 @@ report, `--show-topology`, exit code 2 with a single English line on stderr and 
 query that needs no `--node-id`, the turn that still does, the stderr warning of the silent generic
 fallback, and the turn path unchanged when no query flag is present.
 
-The interactive session adds `tests/test_lllayer_repl.py` (17 tests): the routed session with the
+The interactive session adds `tests/test_lllayer_repl.py` (20 tests): the routed session with the
 topology banner, the `/routes` and `/nodes` listings, the refusal that suggests the closest declared
 name, the runtime `/format` switch, the clean exit on end of stdin, the unknown command that keeps the
 session serving, the help listing, the generic session without a topology, the missing topology refused
 before the first sentence, the five `/reply` tests (the routed target envelope, its JSON shape, the
-honest refusal without a route, the explicit node answered before any route, the usage error), and the
-two gate tests: piped stdin without `--interactive` never opens the REPL, and `--one-shot` keeps the
-classic query behaviour.
+honest refusal without a route, the explicit node answered before any route, the usage error), the
+three `/ask` tests (the usage error, the honest refusal on a topology that declares no gateway, and the
+real genesis answer `5/6` shown in-process), and the two gate tests: piped stdin without `--interactive`
+never opens the REPL, and `--one-shot` keeps the classic query behaviour.
+
+The in-process gateway bridge adds `tests/test_gateway_bridge.py` (10 tests, one of them `slow`): nine
+fast tests drive a fake bundle built in a temporary folder that carries the capability contract and
+nothing else — discovery by capability, the two honest discovery refusals, the direct ask answered
+in-process through the adapter tool, the `--in-process` adapter that prefers the tool and forwards the
+language, the foreign outcome shape that falls back to the bundled subprocess ask, the stratum path that
+is never inlined, inline off keeping every ask the subprocess, and the pipeline outcome returned whole —
+plus one slow golden test on the real bundle: an in-process ask and the bundled subprocess ask return the
+same `status`, `assurance`, `answer_text` and `problem` for the same sentence.
 
 The hardware track adds two suites and one helper. `tests/asic_reference_model.py` is not a test file:
 it is an independent model of the chip, with its own dot product, its own `GF(2^8)` arithmetic over
@@ -1443,7 +1453,8 @@ topology negotiation, and in REPL mode neither `--node-id` nor `--node-dir` is r
 `--topology-config` loads, the session id with the node and route counts; a topology that does not
 load is a start-up error (one English line on stderr, exit code 2) rather than a per-line one. The
 internal commands are `/help`, `/routes` (the declared edges, aligned), `/nodes` (the declared ids),
-`/reply` (the envelope the target node answers with, below),
+`/reply` (the envelope the target node answers with, below), `/ask` (the real answer of the gateway
+bundle, section 7.10),
 `/format tree|report|json` (the answer shape switches at runtime; `tree` is the REPL default) and
 `/esc`. End of stdin and Ctrl+C exit with code 0, the same rule as the serve protocol. The prompt is
 printed only on a real terminal, so a scripted session that pipes its lines gets clean answer-only
@@ -1474,9 +1485,54 @@ REPL: keeping the generator inside the REPL would have closed the import cycle. 
 argument is optional — an abstract topology node with no dataset folder skips the pre-recorded turn
 payload lookup and gets the deterministic answer.
 
-`tests/test_lllayer_repl.py` (17 tests) locks all of this, including the five `/reply` tests and the
-two gate tests that a piped envelope still answers as an envelope and that `--one-shot` keeps the
-one-shot output.
+`tests/test_lllayer_repl.py` (20 tests) locks all of this, including the five `/reply` tests, the three
+`/ask` tests of section 7.10, and the two gate tests that a piped envelope still answers as an envelope
+and that `--one-shot` keeps the one-shot output.
+
+### 7.10 The In-Process Gateway Bridge: `/ask`
+
+Routing and `/reply` answer with the topology node's own envelope. `/ask` is the other half of a
+session: it asks the *gateway bundle* a question and shows the answer its engines really computed — for
+example `quanto fa 1/2 + 1/3` returns `5/6 (= 0.833333333333)` with the verdict the bundle reached. The
+bridge lives in `src/lingologos_orchestrator/gateway_bridge.py` and answers one question without
+launching a single process and without naming a single bundle.
+
+**Discovery by capability, never by name.** Nothing in `src/` hardcodes a dataset, a package or a domain.
+The topology JSON declares the executables of its instances; the first one is resolved against the
+topology folder, its parents and the working directory, and the walk looks at every folder from there up
+(`MAX_ROOT_HOPS = 4`, a probe, not a crawl). At each folder every package that lives directly inside it
+is probed against the capability contract `GATEWAY_CAPABILITY = ("pipeline.run", "agents.run_step",
+"bridge.ask", "bridge.verdict_of", "bridge.ADAPTERS")`. The first package that carries the whole contract
+is the gateway of this topology; when none does, `GatewayBridgeError` names the folder it walked up from
+and the session keeps serving. A relative executable that resolves nowhere is walked from anyway, so the
+refusal is honest rather than a crash.
+
+**The inline dispatcher.** With inline on (the default), `open()` wraps the bundle's `bridge.ask` for the
+session. Every ask of the `direct` path first tries the in-process ways the adapter folder offers, in the
+order the adapter `argv` suggests: an argv that carries `--in-process` means the bundle itself flags the
+cheap path, so the adapter tool's `solve` callable goes first; otherwise the folder's package `pipeline.run`
+is the quieter way and the tool is the second chance. Each candidate is resolved lazily and cached, and a
+candidate that raises, returns a non-dict or a foreign shape is disabled for the session with a reason and
+the next one is tried. The `stratum` path is never inlined: the strata read the sentence with their own
+readers and their verdict shape is the business of their own bundles.
+
+**The shape guard and the honest fallback.** An in-process outcome becomes a verdict only when it carries
+the direct shape — a `final` dict with a `status` — and then it is mapped through the bundle's own
+`verdict_of`, with `code = None` because no program ran. That mapping is what makes an in-process answer
+and a subprocess answer carry the same shape, key for key. When no candidate can serve, the bundled
+subprocess ask runs unchanged; the fallback is declared on stderr, never hidden. `--no-gateway-inline`
+turns the whole thing off and every ask stays the bundled subprocess ask.
+
+**Trade-offs, stated plainly.** An inline call has no timeout, because there is no program to kill: a hung
+engine hangs the session and the honest way out is Ctrl+C. The delegation chains inside the bundles (a
+domain asking another as a separate process) are the design of those bundles and stay exactly as the
+subprocess ask leaves them, so "process-free" is the common case, not a promise. The verdict the bridge
+returns is never mutated; the provenance (which way served, in how long) lives in the bridge report and in
+the `/ask` output, not in the verdict.
+
+`tests/test_gateway_bridge.py` (10 tests, one `slow`) locks all of this against a fake bundle built in a
+temporary folder, and the slow golden test checks the real bundle: the in-process ask and the bundled
+subprocess ask return the same `status`, `assurance`, `answer_text` and `problem` for the same sentence.
 
 ---
 
