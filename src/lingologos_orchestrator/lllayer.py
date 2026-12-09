@@ -24,6 +24,7 @@ from .lllayer_text import (
     route_text,
     route_topology_edge,
 )
+from .lllayer_repl import run_interactive_repl
 
 #: Line protocol of the resident node mode enabled by --serve. The wrapper answers one request
 #: per line of stdin with one line of stdout, so a single process serves many turns instead of
@@ -451,6 +452,9 @@ def main() -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "examples:\n"
+            "  # interactive query REPL: the default on a terminal, one session, many sentences\n"
+            "  lllayer --topology-config datasets/genesis/topology.json\n"
+            "\n"
             "  # one-shot text query through the built-in alphabet (no node id needed)\n"
             "  lllayer --data \"riorganizza la sessione\" --format tree\n"
             "\n"
@@ -495,6 +499,16 @@ def main() -> int:
     parser.add_argument("--format", choices=["auto", "tree", "report", "json", "envelope"], default="auto", help="Output shape of a --data query.")
     parser.add_argument("--show-topology", action="store_true", help="Print the declared nodes and routing matrix of --topology-config and exit.")
     parser.add_argument(
+        "--interactive",
+        action="store_true",
+        help="Start the interactive query REPL even when stdin is not a terminal (piped lines are read as sentences).",
+    )
+    parser.add_argument(
+        "--one-shot",
+        action="store_true",
+        help="Never start the interactive REPL: keep the classic one-shot behaviour even on a terminal.",
+    )
+    parser.add_argument(
         SERVE_FLAG,
         action="store_true",
         help=(
@@ -511,15 +525,30 @@ def main() -> int:
         or args.route is not None
         or args.show_topology
     )
-    if not query_mode and args.node_id is None:
+    # Interactive REPL gate: the session opens only when nothing else was asked for
+    # explicitly and the user sits on a real terminal (or forces it with --interactive).
+    # Piped stdin is the orchestrator, scripts and CI, so they never see the REPL;
+    # --one-shot opts out explicitly, --data/--data-file/--route/--serve win over it.
+    repl_mode = (
+        not args.serve
+        and not query_mode
+        and not args.one_shot
+        and (args.interactive or sys.stdin.isatty())
+    )
+    if not query_mode and not repl_mode and args.node_id is None:
         # Turn mode signs every envelope with the node id, so it stays mandatory there.
         parser.error("the following arguments are required: --node-id (turn mode)")
     node_id = args.node_id or "query"
     role = args.role
-    if args.node_dir is None and not query_mode:
+    if args.node_dir is None and not query_mode and not repl_mode:
         # Turn mode always reads seed_payload.json, so the folder stays mandatory there.
         parser.error("the following arguments are required: --node-dir")
     node_dir = Path(args.node_dir).resolve() if args.node_dir else None
+
+    if repl_mode:
+        # Interactive session: the topology (when given) is loaded once and every
+        # sentence is routed through the same entry point as the one-shot query.
+        return run_interactive_repl(args, node_dir)
 
     # Determine TOPOLOGY_CTRL configuration. A value that is neither an integer mask nor a
     # JSON object is a user error: it is reported as a clean message with exit code 2 instead

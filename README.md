@@ -833,6 +833,36 @@ under `volatileState.grammarRoute`, so the turn protocol described above still h
 route loads the torch weights only when it is selected, and the answer inherits whatever the model
 inside the package can actually do, which is why the formal check stays in the path whatever package
 it reads.
+
+On a terminal `lllayer` opens an interactive query session instead of answering one sentence and
+exiting: the topology loads once, the process stays up, and every sentence typed at the prompt goes
+through the exact same mask, checks and refusal rules as `--data`:
+
+```bash
+lllayer --topology-config datasets/genesis/topology.json
+lllayer interactive query mode
+grammar: auto   format: tree
+topology: lingologos-genesis-01, 10 nodes, 10 declared routes
+commands: /help /routes /nodes /format /esc
+
+> passa dal domain math al reader b
+( Transition domain_math reader_b )
+
+> /routes
+intake            -> closer
+reader_a          -> intake
+...
+
+> /esc
+```
+
+The session is the default on a real terminal and never opens from a pipe, so the orchestrator, the
+scripts and CI keep the classic behaviour byte for byte. `--interactive` forces the session from a
+pipe, `--one-shot` forbids it, and `--data`, `--data-file` or `--route` with their parameters always
+win over it. Inside the session `/routes` and `/nodes` list what the topology declares, `/format
+tree|report|json` switches the answer shape at runtime, `/esc` (or end of stdin, or Ctrl+C) leaves
+with exit code 0, and a refused sentence comes back with a hint naming the closest declared node
+spelling, so a typo in one of ten node ids costs one retype instead of a guess.
 Section 7.8 of `doc/TECHNICAL_DOCUMENTATION.md` states the invariants and the measured commands.
 
 ---

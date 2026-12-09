@@ -1,0 +1,185 @@
+"""Interactive REPL tests: lllayer keeps one session open and routes many sentences.
+
+The REPL is the default lllayer experience on a terminal. These tests drive it the
+way a user does, by piping its lines through standard input with ``--interactive``
+(forcing the session from a pipe), and they guard the gate that keeps scripted and
+orchestrated launches on the classic one-shot behaviour: piped stdin without
+``--interactive`` must never open the REPL.
+"""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+TOPOLOGY_FILE = REPO_ROOT / "config" / "topology.json"
+GENESIS_TOPOLOGY_FILE = REPO_ROOT / "datasets" / "genesis" / "topology.json"
+
+
+def run_lllayer(arguments, stdin_text=None):
+    """Launch lllayer as a separate process the way NodeProcessRunner prepares a child."""
+    environment = dict(os.environ)
+    package_parent = str(REPO_ROOT / "src")
+    existing = environment.get("PYTHONPATH", "")
+    environment["PYTHONPATH"] = package_parent if not existing else package_parent + os.pathsep + existing
+    process = subprocess.run(
+        [sys.executable, "-m", "lingologos_orchestrator.lllayer"] + arguments,
+        input=stdin_text,
+        capture_output=True,
+        text=True,
+        cwd=str(REPO_ROOT),
+        env=environment,
+    )
+    return process
+
+
+def session(lines, *extra_arguments):
+    """Runs one REPL session with the given lines and returns the process result."""
+    return run_lllayer(
+        ["--interactive", "--topology-config", str(TOPOLOGY_FILE)] + list(extra_arguments),
+        stdin_text="".join(line + "\n" for line in lines),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Suggestion helper (unit level)
+# ---------------------------------------------------------------------------
+def test_node_name_suggestions_find_the_closest_declared_spelling():
+    from lingologos_orchestrator.lllayer_repl import node_name_suggestions
+    from lingologos_orchestrator.lllayer_text import load_topology_binding
+
+    binding = load_topology_binding(TOPOLOGY_FILE)
+    hints = node_name_suggestions("passa da alfa a betta", binding)
+    assert any("beta" in hint and "agente_beta" in hint for hint in hints)
+    # A sentence with no near miss produces no hint at all.
+    assert node_name_suggestions("passa da agente alfa ad arbitro logico", binding) == []
+
+
+# ---------------------------------------------------------------------------
+# The session itself
+# ---------------------------------------------------------------------------
+def test_repl_routes_sentences_and_lists_the_topology():
+    result = session(
+        [
+            "passa da agente alfa ad arbitro logico",
+            "/routes",
+            "/nodes",
+            "/esc",
+        ]
+    )
+    assert result.returncode == 0
+    assert "( Transition agente_alfa arbitro_logico )" in result.stdout
+    assert "agente_alfa    -> agente_beta" in result.stdout
+    assert "arbitro_logico -> arbitro_logico" not in result.stdout
+    assert "lingologos-multiagent-01, 3 nodes, 6 declared routes" in result.stdout
+    # The prompt is printed only on a real terminal, so a piped session stays clean.
+    assert not any(line.startswith("> ") for line in result.stdout.splitlines())
+
+
+def test_repl_banner_reports_the_genesis_topology():
+    result = run_lllayer(
+        ["--interactive", "--topology-config", str(GENESIS_TOPOLOGY_FILE)],
+        stdin_text="/esc\n",
+    )
+    assert result.returncode == 0
+    assert "lingologos-genesis-01, 10 nodes, 10 declared routes" in result.stdout
+
+
+def test_repl_refusal_suggests_the_closest_declared_name():
+    result = session(["passa da alfa a betta", "/esc"])
+    assert result.returncode == 0
+    assert "names 1 declared node" in result.stderr
+    assert "did you mean beta (agente_beta)?" in result.stderr
+
+
+def test_repl_switches_the_answer_shape_at_runtime():
+    result = session(
+        [
+            "/format json",
+            "passa da agente beta ad arbitro logico",
+            "/format xml",
+            "/esc",
+        ]
+    )
+    assert result.returncode == 0
+    assert "format: json" in result.stdout
+    assert '"grammar": "topology"' in result.stdout
+    assert "usage: /format tree|report|json" in result.stderr
+
+
+def test_repl_exits_cleanly_on_end_of_stdin_without_escape():
+    result = session(["passa da agente alfa ad arbitro logico"])
+    assert result.returncode == 0
+
+
+def test_repl_reports_an_unknown_command_and_keeps_serving():
+    result = session(["/foo", "passa da agente alfa ad arbitro logico", "/esc"])
+    assert result.returncode == 0
+    assert "unknown command: /foo" in result.stderr
+    assert "( Transition agente_alfa arbitro_logico )" in result.stdout
+
+
+def test_repl_help_lists_the_internal_commands():
+    result = session(["/help", "/esc"])
+    assert result.returncode == 0
+    for command in ("/routes", "/nodes", "/format", "/esc"):
+        assert command in result.stdout
+
+
+def test_repl_without_a_topology_routes_with_the_generic_grammar():
+    result = run_lllayer(["--interactive"], stdin_text="notifica l utente\n/routes\n/esc\n")
+    assert result.returncode == 0
+    assert "( Transition StateA StateB )" in result.stdout
+    assert "no topology loaded: start with --topology-config PATH" in result.stderr
+
+
+def test_repl_reports_a_missing_topology_before_the_first_sentence():
+    result = run_lllayer(
+        ["--interactive", "--topology-config", str(REPO_ROOT / "config" / "does_not_exist.json")],
+        stdin_text="/esc\n",
+    )
+    assert result.returncode == 2
+    assert "topology configuration not found" in result.stderr
+
+
+# ---------------------------------------------------------------------------
+# The gate: scripted launches never see the REPL
+# ---------------------------------------------------------------------------
+BASE_ENVELOPE = {
+    "sender": "agente_beta",
+    "recipient": "agente_alfa",
+    "turn": 1,
+    "volatileState": {"internalTimeTick": 3},
+    "payload": {
+        "naturalLanguage": "Proposal for transition.",
+        "abstractSyntaxTree": "(Transition StateA StateB)",
+        "smtConstraints": {"declarations": [], "assertions": ["(assert true)"], "z3Status": "sat"},
+    },
+}
+
+
+def test_piped_stdin_without_interactive_never_opens_the_repl():
+    result = run_lllayer(
+        [
+            "--node-id", "agente_alfa",
+            "--node-dir", str(REPO_ROOT / "datasets" / "agente_alfa"),
+            "--topology-config", str(TOPOLOGY_FILE),
+        ],
+        stdin_text=json.dumps(BASE_ENVELOPE),
+    )
+    assert result.returncode == 0
+    assert "interactive query mode" not in result.stdout
+    envelope = json.loads(result.stdout)
+    assert envelope["sender"] == "agente_alfa"
+
+
+def test_one_shot_flag_keeps_the_classic_query_behaviour():
+    result = run_lllayer(
+        ["--one-shot", "--data", "notifica l utente", "--format", "tree"],
+        stdin_text="",
+    )
+    assert result.returncode == 0
+    assert "interactive query mode" not in result.stdout
+    assert result.stdout.strip() == "( Transition StateA StateB )"

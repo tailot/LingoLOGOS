@@ -802,6 +802,13 @@ report, `--show-topology`, exit code 2 with a single English line on stderr and 
 query that needs no `--node-id`, the turn that still does, the stderr warning of the silent generic
 fallback, and the turn path unchanged when no query flag is present.
 
+The interactive session adds `tests/test_lllayer_repl.py` (12 tests): the routed session with the
+topology banner, the `/routes` and `/nodes` listings, the refusal that suggests the closest declared
+name, the runtime `/format` switch, the clean exit on end of stdin, the unknown command that keeps the
+session serving, the help listing, the generic session without a topology, the missing topology refused
+before the first sentence, and the two gate tests: piped stdin without `--interactive` never opens the
+REPL, and `--one-shot` keeps the classic query behaviour.
+
 The hardware track adds two suites and one helper. `tests/asic_reference_model.py` is not a test file:
 it is an independent model of the chip, with its own dot product, its own `GF(2^8)` arithmetic over
 `0x11D`, its own shunting-yard parser and mask evaluator for the clause DSL, and its own RV32E
@@ -1184,7 +1191,7 @@ When encountering a node whose semantic salience is not essential (such as `OPTI
 - **Python Bridge (`src/lingologos_orchestrator/lllayer_masker.py`)**: `NativeASTLogitsProcessor` manages C pointers, zero-copy contiguous numpy array pass-through, and graceful fallback to numpy in memory.
 - **Incremental Engine (`src/lingologos_orchestrator/lllayer_engine.py`)**: `IncrementalASTEngine` drives step-by-step decoding, AST stack tracking, and subtree pruning triggers.
 - **Routing Core (`src/lingologos_orchestrator/lllayer_text.py`)**: `route_text` selects the grammar source (built-in alphabet, declared topology, trained package), scores the tokens the sentence actually mentions, decodes under the mask, and verifies the result. `route_topology_edge` is the same topology route with the endpoints taken from the caller instead of from the sentence. Section 7.8 states the invariants.
-- **CLI Flag (`lllayer`)**: `--constrained-decoding` activates the in-memory AST-guided logits masker for node execution. `--data` and `--data-file` activate the text query path of section 7.8, `--route SOURCE TARGET` rides a declared edge without naming it in the sentence, and `--show-topology` prints the declared binding. `--node-id` is mandatory in turn mode only.
+- **CLI Flag (`lllayer`)**: `--constrained-decoding` activates the in-memory AST-guided logits masker for node execution. `--data` and `--data-file` activate the text query path of section 7.8, `--route SOURCE TARGET` rides a declared edge without naming it in the sentence, and `--show-topology` prints the declared binding. `--node-id` is mandatory in turn mode only. `--interactive` forces the interactive query REPL of section 7.9 even from a pipe, and `--one-shot` forbids it: on a terminal the REPL is the default, and piped stdin never reaches it.
 
 ### 7.5 Host Support for the Masking Kernel
 
@@ -1411,6 +1418,42 @@ any process work starts. `tests/test_lllayer_query_without_node_dir.py` (6 tests
 of that rule: three queries with no folder at all, the envelope identity fields they still carry, the
 refusal of a turn without a folder, and the fact that a `--data-file` written by a Windows editor
 starts without its byte order mark, so the same sentence decodes to the same tree either way.
+
+### 7.9 Interactive Query REPL: One Session, Many Sentences
+
+The one-shot query of section 7.8 answers one sentence and exits. On a terminal that is friction for
+whoever is exploring: `--topology-config`, `--grammar` and the sentence would be rewritten on every
+line. `src/lingologos_orchestrator/lllayer_repl.py` adds an interactive session (`run_interactive_repl`)
+that loads the chosen grammar once, keeps the process alive, and routes every sentence typed at the
+prompt through the same `route_text` entry point the one-shot query uses. The REPL is a shell around
+the router, never a second router: the mask of section 7.2, the four checks of section 7.8 and the
+refusal rules are byte for byte the same, and no edge is ever inferred.
+
+**The gate.** The session opens only when all of these hold: no `--serve`, no query flag
+(`--data`, `--data-file`, `--route`, `--show-topology`), no `--one-shot`, and either a real terminal
+(`sys.stdin.isatty()`) or an explicit `--interactive`. Piped stdin is the orchestrator, the scripts and
+CI, so `NodeProcessRunner`, the serve protocol and the turn path never see the REPL and keep the
+classic behaviour untouched; `--one-shot` opts out explicitly from a terminal, and `--data` or
+`--route` with their parameters still win over `--interactive`. The gate sits in `main()` before any
+topology negotiation, and in REPL mode neither `--node-id` nor `--node-dir` is required.
+
+**Session contract.** The banner names the requested grammar, the answer shape and, when
+`--topology-config` loads, the session id with the node and route counts; a topology that does not
+load is a start-up error (one English line on stderr, exit code 2) rather than a per-line one. The
+internal commands are `/help`, `/routes` (the declared edges, aligned), `/nodes` (the declared ids),
+`/format tree|report|json` (the answer shape switches at runtime; `tree` is the REPL default) and
+`/esc`. End of stdin and Ctrl+C exit with code 0, the same rule as the serve protocol. The prompt is
+printed only on a real terminal, so a scripted session that pipes its lines gets clean answer-only
+output. A sentence goes to stderr as one `lllayer:` line when refused, and the session keeps serving.
+
+**Suggestions instead of silence.** When a refusal happens inside a topology session, every word that
+is not already a declared name is compared against the declared names and their matchable variants
+with `difflib.get_close_matches` (standard library, cutoff 0.8, at most three hints), and the near
+misses are printed as `lllayer: hint: did you mean <spelling> (<node id>)?` lines. The user retypes a
+correct sentence instead of guessing which of ten node ids was meant.
+
+`tests/test_lllayer_repl.py` (12 tests) locks all of this, including the two gate tests that a piped
+envelope still answers as an envelope and that `--one-shot` keeps the one-shot output.
 
 ---
 
