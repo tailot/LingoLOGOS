@@ -20,6 +20,9 @@ import sys
 import json
 import pathlib
 import subprocess
+import uuid
+from typing import Any, Dict, Optional
+
 import pytest
 from unittest.mock import patch, MagicMock
 
@@ -39,7 +42,7 @@ from lingologos_orchestrator.schema import (
 )
 from lingologos_orchestrator.resolver import resolve_node_transport, NodeResolver
 from lingologos_orchestrator.node_runner import HttpNodeRunner
-from lingologos_orchestrator.event_bus import EventBus, DynamicNodeSpawner
+from lingologos_orchestrator.event_bus import EventBus
 from lingologos_orchestrator.solver_pool import SMTSolverPool, SolverTask
 from lingologos_orchestrator.consolidation import ModelConsolidator
 from lingologos_orchestrator.orchestrator import MultiInstanceOrchestrator
@@ -217,6 +220,38 @@ def test_event_bus():
     assert len(received_wildcard) == 2
 
 
+class DynamicNodeSpawner:
+    """Generative factory for spawning sub-agents dynamically on demand.
+
+    This factory moved here from the production event_bus module: the orchestrator never wired
+    it into the session lifecycle, and the federation test suite is the only place that exercised
+    it. Keeping the scaffolding next to its tests documents that dynamic spawning is a planned
+    direction, not a shipped feature.
+    """
+
+    def __init__(self, base_role: str = "worker", parent_id: Optional[str] = None):
+        self.base_role = base_role
+        self.parent_id = parent_id
+        self._spawned_count = 0
+
+    def spawn_sub_node(self, task_descriptor: str) -> Dict[str, Any]:
+        """Instantiates metadata for a new sub-agent node to handle task complexity."""
+        self._spawned_count += 1
+        node_id = f"sub_node_{self.parent_id or 'gen'}_{self._spawned_count}_{uuid.uuid4().hex[:6]}"
+        return {
+            "node_id": node_id,
+            "role": f"{self.base_role}_subagent",
+            "transport": "local",
+            "parent_id": self.parent_id,
+            "task": task_descriptor,
+            "specs": {
+                "grammar": "grammar.gf",
+                "ontology": "ontology.smt2",
+                "seed": "seed_payload.json",
+            },
+        }
+
+
 def test_dynamic_node_spawner():
     """DynamicNodeSpawner generates valid sub-agent specifications."""
     spawner = DynamicNodeSpawner(base_role="analyzer", parent_id="root_agent")
@@ -227,6 +262,29 @@ def test_dynamic_node_spawner():
     assert sub1["parent_id"] == "root_agent"
     assert "sub_node_root_agent_1" in sub1["node_id"]
     assert "sub_node_root_agent_2" in sub2["node_id"]
+
+
+def test_event_bus_isolates_failing_subscribers():
+    """A handler that raises neither stops the other handlers nor the publisher."""
+    bus = EventBus()
+    received_good = []
+    received_wildcard = []
+
+    def broken_handler(env):
+        raise RuntimeError("handler failure on purpose")
+
+    bus.subscribe("channel/a/b", broken_handler)
+    bus.subscribe("channel/a/b", lambda env: received_good.append(env))
+    bus.subscribe("*", lambda env: received_wildcard.append(env))
+
+    env = _envelope("a", "b", 1, "Isolation check")
+    # The faulty handler is reported on stderr, but delivery continues: the exact topic handler
+    # and the wildcard handler both run, and the envelope reaches the history.
+    bus.publish("channel/a/b", env)
+
+    assert received_good == [env]
+    assert received_wildcard == [env]
+    assert bus.get_history() == [env]
 
 
 def test_smt_solver_pool():

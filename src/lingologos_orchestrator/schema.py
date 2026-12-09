@@ -5,12 +5,52 @@ RFC identifier: LingoLOGOS-MULTI-ORCH-v1
 
 import re
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import List, Dict, Any, Optional
 
 
 class OrchestratorError(Exception):
     """Base exception for orchestrator errors."""
     pass
+
+
+class TerminationCondition(Enum):
+    """Termination policies a session can declare in its topology configuration.
+
+    Each member value is the exact string a configuration file may declare, so the mapping
+    between the declared policy and the enum is total for every shipped topology. The
+    orchestrator reads the policy through :meth:`parse` instead of testing substrings of the
+    raw string, which keeps the termination logic readable and the policies explicit.
+    """
+
+    #: The session ends as soon as the Z3 verdict stays SAT across every routing edge.
+    SAT_CONVERGENCE = "SAT_CONVERGENCE"
+    #: The session aborts as soon as a node outputs an UNSAT verdict.
+    UNSAT_BREAKER = "UNSAT_BREAKER"
+    #: The shipped policy: SAT convergence ends the session and an UNSAT verdict aborts it.
+    Z3_SAT_CONVERGENCE_OR_UNSAT_BREAKER = "Z3_SAT_CONVERGENCE_OR_UNSAT_BREAKER"
+    #: The session runs until the declared maximum number of turns is exhausted.
+    MAX_TURNS = "MAX_TURNS"
+
+    @classmethod
+    def parse(cls, text: str) -> Optional["TerminationCondition"]:
+        """Maps a declared condition string to its enum member, or None when unknown.
+
+        An unknown string is never rejected here: the schema validation only asks for a
+        non-empty string, and a topology that declares a policy this package does not know
+        keeps its most specific readable meaning. A condition naming the UNSAT breaker arms
+        the breaker, one naming SAT convergence arms convergence, and anything else arms
+        neither, which runs the session to its turn budget.
+        """
+        try:
+            return cls(text)
+        except ValueError:
+            pass
+        if "UNSAT_BREAKER" in text:
+            return cls.UNSAT_BREAKER
+        if "SAT_CONVERGENCE" in text:
+            return cls.SAT_CONVERGENCE
+        return None
 
 
 class SchemaValidationError(OrchestratorError):

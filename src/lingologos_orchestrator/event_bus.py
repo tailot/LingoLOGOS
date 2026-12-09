@@ -1,16 +1,25 @@
-"""Event-driven message bus and dynamic node spawning for infinite node scalability.
+"""Event-driven message bus for multi-agent turn streaming.
 
-Supports:
-  1. Decoupled asynchronous and synchronous publish/subscribe on arbitrary topics.
-  2. Directed channel routing between decoupled nodes.
-  3. Dynamic spawn-on-demand of sub-agents and generator nodes (N -> infinity).
+Supports decoupled publish/subscribe on arbitrary topics, with a wildcard topic for
+subscribers that want every turn. The bus is the public streaming API of the package:
+the orchestrator publishes every turn envelope on it, and documented consumers may
+subscribe to observe a session as it runs (section 5.6 of the technical documentation).
+
+Subscriber isolation: a handler that raises is reported on stderr and delivery continues
+with the next subscriber, so one faulty listener can neither stop the others nor take the
+session down with it.
+
+A generative node factory (DynamicNodeSpawner) used to live in this module but was never
+wired into the orchestrator: it moved to the federation test suite, which is the only
+place that exercised it. Keeping unused scaffolding in production code only invites the
+reader to believe a feature exists.
 
 Adheres to English-only, ASCII-only rules and avoids apostrophes.
 """
 
-from typing import Dict, List, Callable, Any, Optional
+import sys
+from typing import Dict, List, Callable
 import threading
-import uuid
 
 from .schema import Envelope
 
@@ -37,7 +46,12 @@ class EventBus:
                 self._subscribers[topic].remove(handler)
 
     def publish(self, topic: str, envelope: Envelope) -> None:
-        """Publishes an envelope to all subscribers of a topic."""
+        """Publishes an envelope to all subscribers of a topic.
+
+        Every handler is isolated: the handler list is snapshotted under the lock, then each
+        handler is called outside of it, so a slow or faulty subscriber can never deadlock the
+        publisher nor skip the remaining subscribers.
+        """
         with self._lock:
             self._message_history.append(envelope)
             handlers = list(self._subscribers.get(topic, []))
@@ -45,9 +59,21 @@ class EventBus:
             wildcard_handlers = list(self._subscribers.get("*", []))
 
         for h in handlers:
-            h(envelope)
+            self._deliver(h, envelope)
         for h in wildcard_handlers:
-            h(envelope)
+            self._deliver(h, envelope)
+
+    @staticmethod
+    def _deliver(handler: Callable[[Envelope], None], envelope: Envelope) -> None:
+        """Runs one handler, reporting its failure without disturbing the delivery."""
+        try:
+            handler(envelope)
+        except Exception as exc:  # noqa: BLE001 - isolation is the whole point of the bus
+            print(
+                "[event_bus] Subscriber raised while handling a turn envelope: "
+                + str(exc),
+                file=sys.stderr,
+            )
 
     def get_history(self) -> List[Envelope]:
         """Returns recorded envelopes published through this bus."""
@@ -59,29 +85,3 @@ class EventBus:
         with self._lock:
             self._subscribers.clear()
             self._message_history.clear()
-
-
-class DynamicNodeSpawner:
-    """Generative factory for spawning sub-agents dynamically on demand."""
-
-    def __init__(self, base_role: str = "worker", parent_id: Optional[str] = None):
-        self.base_role = base_role
-        self.parent_id = parent_id
-        self._spawned_count = 0
-
-    def spawn_sub_node(self, task_descriptor: str) -> Dict[str, Any]:
-        """Instantiates metadata for a new sub-agent node to handle task complexity."""
-        self._spawned_count += 1
-        node_id = f"sub_node_{self.parent_id or 'gen'}_{self._spawned_count}_{uuid.uuid4().hex[:6]}"
-        return {
-            "node_id": node_id,
-            "role": f"{self.base_role}_subagent",
-            "transport": "local",
-            "parent_id": self.parent_id,
-            "task": task_descriptor,
-            "specs": {
-                "grammar": "grammar.gf",
-                "ontology": "ontology.smt2",
-                "seed": "seed_payload.json",
-            },
-        }

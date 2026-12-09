@@ -253,11 +253,7 @@ def test_incremental_ast_engine_pruning_activation():
 
 def test_lllayer_run_constrained_ast_decoding_helper():
     """Tests the high level run_constrained_ast_decoding function."""
-    out = run_constrained_ast_decoding(
-        node_id="agente_alfa",
-        role="proponent",
-        incoming_ast="(Transition StateA StateB)",
-    )
+    out = run_constrained_ast_decoding("(Transition StateA StateB)")
     assert isinstance(out, str)
     assert len(out) > 0
 
@@ -335,18 +331,10 @@ def test_reference_decoding_is_identical_on_both_kernels(monkeypatch):
     usually live, on Windows the numpy buffer is, and the emitted envelope must not differ.
     """
     monkeypatch.delenv(masker_module.DISABLE_NATIVE_ENV_VAR, raising=False)
-    kernel_run = run_constrained_ast_decoding(
-        node_id="agente_alfa",
-        role="proponent",
-        incoming_ast="(Transition StateQ StateZ)",
-    )
+    kernel_run = run_constrained_ast_decoding("(Transition StateQ StateZ)")
 
     monkeypatch.setenv(masker_module.DISABLE_NATIVE_ENV_VAR, "1")
-    numpy_run = run_constrained_ast_decoding(
-        node_id="agente_alfa",
-        role="proponent",
-        incoming_ast="(Transition StateQ StateZ)",
-    )
+    numpy_run = run_constrained_ast_decoding("(Transition StateQ StateZ)")
 
     assert kernel_run == numpy_run
     assert kernel_run.split() == ["(", "Transition", "StateA", "StateB", ")"]

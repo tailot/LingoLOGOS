@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Dict, Optional, List, Tuple
 import httpx
 
+from .config import NODE_HANDSHAKE_GRACE_SECONDS
 from .schema import Envelope, OrchestratorError
 
 
@@ -56,9 +57,9 @@ SERVE_PROTOCOL_VERSION = "lllayer-serve-v1"
 SERVE_FLAG = "--serve"
 
 #: Grace given to a process to announce the protocol before the runner decides the node script
-#: predates resident mode. The wrapper emits its handshake as soon as the interpreter is up, so
-#: the grace only has to cover the start-up of a compatible node, never the work of a turn.
-HANDSHAKE_GRACE_SECONDS = 5.0
+#: predates resident mode. The value lives in the central configuration module; the name stays
+#: importable from here for compatibility.
+HANDSHAKE_GRACE_SECONDS = NODE_HANDSHAKE_GRACE_SECONDS
 
 #: Decision on whether a program speaks the resident protocol, kept per command line. The node
 #: folders of the datasets use one launcher for every node of a topology, so a single probe per
@@ -147,6 +148,9 @@ class NodeProcessRunner:
         self._reader_thread: Optional[threading.Thread] = None
         self._stderr_thread: Optional[threading.Thread] = None
         self._stderr_chunks: List[str] = []
+        # True when the shutdown grace expired while the stderr reader was still draining, so
+        # the collected stderr is known to be incomplete and stderr_text says so.
+        self._stderr_truncated = False
         self._spec_fingerprint: Optional[Tuple[Tuple[str, int, int], ...]] = None
         self._closed = False
         # True once the probe showed the node script predates resident mode: the runner then
@@ -302,6 +306,7 @@ class NodeProcessRunner:
         self._process = process
         self._replies = queue.Queue()
         self._stderr_chunks = []
+        self._stderr_truncated = False
         self._spec_fingerprint = self._spec_fingerprint_of(self.resolved_node_dir)
         self._reader_thread = threading.Thread(
             target=self._read_replies,
@@ -361,8 +366,25 @@ class NodeProcessRunner:
             ) from None
 
     def stderr_text(self) -> str:
-        """Stderr the resident process produced so far, for error reporting."""
-        return "".join(self._stderr_chunks)
+        """Stderr the resident process produced so far, for error reporting.
+
+        When the shutdown grace expired while the stderr reader was still draining, the returned
+        text ends with an explicit English notice, so a report never claims completeness while
+        part of the node output was lost.
+        """
+        text = "".join(self._stderr_chunks)
+        if self._stderr_truncated:
+            text += (
+                "[stderr truncated: the node stderr reader outlived the shutdown grace, so part "
+                "of the node output was not collected.]\n"
+            )
+        return text
+
+    def _join_stderr_briefly(self, seconds: float = 0.5) -> None:
+        """Gives the stderr reader a short chance to finish before the text is reported."""
+        thread = self._stderr_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=seconds)
 
     def is_alive(self) -> bool:
         """Reports whether this runner currently holds a live node process."""
@@ -442,6 +464,11 @@ class NodeProcessRunner:
         for thread in (self._reader_thread, self._stderr_thread):
             if thread is not None and thread.is_alive():
                 thread.join(timeout=2)
+        # A stderr reader that outlives the shutdown grace means part of the node output was
+        # never collected: what is available is still reported, and the gap is marked so no
+        # error report claims to be complete while output was lost.
+        if self._stderr_thread is not None and self._stderr_thread.is_alive():
+            self._stderr_truncated = True
         self._reader_thread = None
         self._stderr_thread = None
 
@@ -470,17 +497,22 @@ class NodeProcessRunner:
         process = self._process
         stream = process.stdin if process is not None else None
         if stream is None:
+            # The process is gone: give the stderr reader a moment to collect what the node
+            # printed on its way out, so the error report carries the cause, not an empty string.
+            self._join_stderr_briefly()
             raise _NodeProcessGone(self.node_id, None, self.stderr_text())
         try:
             stream.write(json.dumps(request) + "\n")
             stream.flush()
         except (BrokenPipeError, ValueError, OSError) as exc:
+            self._join_stderr_briefly()
             raise _NodeProcessGone(self.node_id, process.poll(), self.stderr_text()) from exc
 
         deadline = self.timeout_seconds
         while True:
             message = self._await_message(deadline)
             if message is None:
+                self._join_stderr_briefly()
                 raise _NodeProcessGone(self.node_id, process.poll(), self.stderr_text())
             kind = message.get("type")
             if kind == "reply":

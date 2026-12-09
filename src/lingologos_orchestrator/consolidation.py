@@ -11,6 +11,7 @@ Adheres to English-only, ASCII-only rules and avoids apostrophes.
 from typing import Dict, List, Any, Set, Tuple
 from dataclasses import dataclass
 
+from .config import CONSOLIDATION_MAX_TURNS
 from .schema import (
     TopologyConfig,
     InstanceConfig,
@@ -35,7 +36,7 @@ class ConsolidatedModel:
             if m.get("representative")
         }
 
-    def to_topology_config(self, session_id: str, max_turns: int = 15) -> TopologyConfig:
+    def to_topology_config(self, session_id: str, max_turns: int = CONSOLIDATION_MAX_TURNS) -> TopologyConfig:
         """Converts consolidated model to a runnable TopologyConfig."""
         instances = [
             InstanceConfig(

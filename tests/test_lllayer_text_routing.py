@@ -104,7 +104,7 @@ def test_generic_route_is_the_session_of_the_constrained_decoding_flag():
     """The turn path and the query path share one grammar."""
     from lingologos_orchestrator.lllayer import run_constrained_ast_decoding
 
-    assert run_constrained_ast_decoding("agente_alfa", "proponent", "(Transition StateA StateB)") == (
+    assert run_constrained_ast_decoding("(Transition StateA StateB)") == (
         "( Transition StateA StateB )"
     )
 

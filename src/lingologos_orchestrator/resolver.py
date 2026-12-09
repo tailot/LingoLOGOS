@@ -22,6 +22,7 @@ import subprocess
 import pathlib
 from typing import Dict, Any, Union, Optional, Sequence
 
+from .config import GIT_SYNC_TIMEOUT_SECONDS
 from .schema import (
     ALLOW_REMOTE_CLONES_FLAG,
     ALLOW_REMOTE_CLONES_KEY,
@@ -31,9 +32,9 @@ from .schema import (
     validate_git_source,
 )
 
-#: Budget for one git synchronisation of a remote node, in seconds. Without it a hung
-#: repository endpoint would block the session before the first turn is dispatched.
-GIT_TIMEOUT_SECONDS = 120
+#: Budget for one git synchronisation of a remote node, in seconds. The value lives in the
+#: central configuration module; the name stays importable from here for compatibility.
+GIT_TIMEOUT_SECONDS = GIT_SYNC_TIMEOUT_SECONDS
 
 
 def _local_base_dir(node_config: Dict[str, Any], workspace_dir: Optional[pathlib.Path]) -> pathlib.Path:
@@ -126,7 +127,17 @@ def resolve_node_transport(
         return cache_path
 
     if transport == "http":
-        return node_config["endpoint_url"]
+        # An http node without an endpoint is a broken federation declaration: the session
+        # cannot route a single turn to it, so the failure is reported here with the name of
+        # the node instead of raising a raw KeyError from the configuration lookup.
+        endpoint_url = node_config.get("endpoint_url")
+        if not isinstance(endpoint_url, str) or not endpoint_url.strip():
+            node_id = node_config.get("node_id", "unknown")
+            raise OrchestratorError(
+                f"Node '{node_id}' declares the http transport but has no usable 'endpoint_url'; "
+                "add a non-empty endpoint_url to the node configuration."
+            )
+        return endpoint_url
 
     return _local_base_dir(node_config, workspace_dir)
 

@@ -80,7 +80,16 @@ class SimpleASTGrammar:
 
 
 class MockRunnerModel:
-    """Mock/sample language model runner for testing constrained decoding."""
+    """Deterministic baseline language model runner for constrained decoding.
+
+    Despite the historical name, this class is not test-only scaffolding: the production
+    lexical runner of :mod:`lingologos_orchestrator.lllayer_text` subclasses it and overrides
+    the logits, so the class defines the runner contract (vocabulary mapping, logits, sampling,
+    decoding) that every real runner must honour. The default implementation is deliberately
+    uniform and greedy: it answers every query the same way, which makes decoding sessions
+    reproducible without any model weight, and serves as the reference behaviour a learned
+    runner is compared against.
+    """
 
     def __init__(self, vocab_size: int, token_to_id: dict[str, int], id_to_token: dict[int, str]):
         self.vocab_size = vocab_size
@@ -88,7 +97,8 @@ class MockRunnerModel:
         self.id_to_token = id_to_token
 
     def get_logits(self, tokens: List[int]) -> np.ndarray:
-        # Uniform or pseudo-random initial logits
+        # Uniform baseline logits: every admissible token scores the same, so the decision is
+        # left entirely to the vocabulary mask and the greedy choice below.
         return np.ones(self.vocab_size, dtype=np.float32)
 
     def sample(self, masked_logits: np.ndarray) -> int:

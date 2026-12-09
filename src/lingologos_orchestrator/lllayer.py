@@ -29,6 +29,33 @@ from .lllayer_text import (
 SERVE_PROTOCOL_VERSION = "lllayer-serve-v1"
 SERVE_FLAG = "--serve"
 
+#: z3Status reported when a node collected no assertions at all: there is nothing to certify,
+#: so the node never claims a verdict it did not compute.
+NO_ASSERTIONS_STATUS = "no_assertions"
+
+
+def check_assertion_status(declarations, assertions) -> str:
+    """Runs a real Z3 check on the collected assertions and returns the verdict.
+
+    The node reports the status it actually computed, never a hardcoded one. An empty
+    assertion set has nothing to certify and is reported as :data:`NO_ASSERTIONS_STATUS`,
+    instead of the wrapper appending an "(assert true)" of its own and reporting the SAT
+    verdict of an assertion it never received. A solver failure is reported as "error".
+
+    The check runs without the sender ontology: the orchestrator verifies every output
+    against the ontology of the node folder, and that verdict stays the authoritative one.
+    """
+    if not assertions:
+        return NO_ASSERTIONS_STATUS
+    # The verifier is imported here so that a node which never verifies anything (a pure
+    # text query, for example) does not pay the start-up cost of the solver.
+    from .verifier import Z3Verifier
+
+    result = Z3Verifier(reuse_sessions=False).verify_constraints(
+        SMTConstraints(declarations=list(declarations), assertions=list(assertions))
+    )
+    return result.status
+
 
 def discover_board_topology(
     hardware_node_id: int,
@@ -71,20 +98,14 @@ def read_file_if_exists(file_path: Path) -> Optional[str]:
     return None
 
 
-def run_constrained_ast_decoding(
-    node_id: str,
-    role: str,
-    incoming_ast: str,
-    vocab_size: int = 16,
-) -> str:
-    """Executes a volatile in-memory AST constrained decoding session.
+def run_constrained_ast_decoding(incoming_ast: str) -> str:
+    """Runs one constrained decoding session over an incoming AST string.
 
     The built-in AST alphabet lives in :mod:`lingologos_orchestrator.lllayer_text`,
-    which is the same session ``--data`` reaches from the command line. The
-    ``vocab_size`` argument is retained for interface compatibility: it sizes the
-    volatile mask vector and never changes the decoded tree.
+    which is the same session ``--data`` reaches from the command line. The tree comes
+    back normalized and validated by the generic grammar, so a structurally impossible
+    token cannot survive the session.
     """
-    del node_id, role, vocab_size
     return route_text(incoming_ast, grammar="generic").tree
 
 
@@ -116,41 +137,38 @@ def generate_node_response(
     # Deterministic generation based on role and incoming payload
     target_recipient = incoming.sender if incoming.sender != node_id else "broadcast"
 
-    # Default declarations and assertions based on incoming constraints
+    # Default declarations and assertions based on incoming constraints. The node forwards
+    # what it received and never appends assertions of its own: the verdict it reports below
+    # is computed on the assertions that actually reached the node.
     in_constraints = incoming.payload.smtConstraints
     decls = list(in_constraints.declarations)
     asserts = list(in_constraints.assertions)
-    expected_status = "sat"
 
     if constrained_decoding:
         natural_text = f"Node {node_id} constrained decoding response."
-        decoded_ast = run_constrained_ast_decoding(node_id, role, incoming.payload.abstractSyntaxTree)
+        decoded_ast = run_constrained_ast_decoding(incoming.payload.abstractSyntaxTree)
         ast = f"{decoded_ast} (Node {node_id})"
-        if not asserts:
-            asserts.append("(assert true)")
     elif role == "opponent":
         # Opponent might contest transitions or assert safety boundary
         natural_text = f"Node {node_id} evaluating safety constraints for proposed transition."
         ast = f"ChallengeConstraint (Transition StateA StateB) (Node {node_id})"
-        if not asserts:
-            asserts.append("(assert true)")
     elif role == "validator":
         # Logical arbiter validates satisfiability and formal consistency
         natural_text = f"Node {node_id} validating formal SMT consistency."
         ast = f"ValidateConsistency (SystemRoot) (Node {node_id})"
-        if not asserts:
-            asserts.append("(assert true)")
     else:
         # Proponent or general peer
         natural_text = f"Node {node_id} formal state update."
         ast = f"StateUpdate (Step {next_turn}) (Node {node_id})"
-        if not asserts:
-            asserts.append("(assert true)")
 
+    # The status is the one the solver actually computed on the forwarded assertions: SAT when
+    # they are satisfiable, UNSAT when they contradict, "error" when the solver failed, and
+    # "no_assertions" when the node received nothing to certify. The node never reports a
+    # hardcoded "sat" for assertions it never checked.
     out_constraints = SMTConstraints(
         declarations=decls,
         assertions=asserts,
-        z3Status=expected_status,
+        z3Status=check_assertion_status(decls, asserts),
     )
 
     out_payload = Payload(
@@ -179,13 +197,15 @@ def text_query_envelope(
     turn = incoming.turn if incoming is not None else 0
     recipient = incoming.sender if incoming is not None and incoming.sender != node_id else None
     extra = {"grammarSource": result.grammar, "grammarRoute": result.to_dict()}
+    # A text query carries no SMT assertions: the envelope reports that honestly instead of
+    # fabricating an "(assert true)" with a SAT verdict the node never computed.
     out_payload = Payload(
         naturalLanguage=str(result.evidence.get("text", "")),
         abstractSyntaxTree=result.tree,
         smtConstraints=SMTConstraints(
             declarations=[],
-            assertions=["(assert true)"],
-            z3Status="sat",
+            assertions=[],
+            z3Status=NO_ASSERTIONS_STATUS,
         ),
     )
     envelope = Envelope(
@@ -430,12 +450,22 @@ def main() -> int:
         parser.error("the following arguments are required: --node-dir")
     node_dir = Path(args.node_dir).resolve() if args.node_dir else None
 
-    # Determine TOPOLOGY_CTRL configuration
+    # Determine TOPOLOGY_CTRL configuration. A value that is neither an integer mask nor a
+    # JSON object is a user error: it is reported as a clean message with exit code 2 instead
+    # of letting int() or json.loads() raise a raw traceback out of the process.
     if args.topology_ctrl_reg:
-        if args.topology_ctrl_reg.startswith("0x") or args.topology_ctrl_reg.isdigit():
-            topology_ctrl = TopologyCtrlRegister.unpack(int(args.topology_ctrl_reg, 0))
-        else:
-            topology_ctrl = TopologyCtrlRegister.from_dict(json.loads(args.topology_ctrl_reg))
+        try:
+            if args.topology_ctrl_reg.startswith("0x") or args.topology_ctrl_reg.isdigit():
+                topology_ctrl = TopologyCtrlRegister.unpack(int(args.topology_ctrl_reg, 0))
+            else:
+                topology_ctrl = TopologyCtrlRegister.from_dict(json.loads(args.topology_ctrl_reg))
+        except (ValueError, OrchestratorError) as error:
+            print(
+                "lllayer: --topology-ctrl-reg must be an integer mask (decimal or 0x...) "
+                "or a JSON object: " + str(error),
+                file=sys.stderr,
+            )
+            return 2
     else:
         topology_ctrl = discover_board_topology(
             hardware_node_id=args.hardware_node_id,

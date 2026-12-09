@@ -771,3 +771,124 @@ def test_cli_allow_remote_flag_reaches_the_orchestrator(tmp_path, monkeypatch):
             assert cli.main() == 0
 
         assert factory.call_args.kwargs["allow_remote_clones"] is expected
+
+
+# ---------------------------------------------------------------------------
+# 9. The CLI verdict: exit code and verdict line follow the real termination reason
+# ---------------------------------------------------------------------------
+
+
+def _write_unsat_session(tmp_path):
+    """Builds a two node session whose turn 1 message carries a contradiction."""
+    topology_data = {
+        "sessionId": "cli-unsat-session",
+        "maxTurns": 10,
+        "terminationCondition": "Z3_SAT_CONVERGENCE_OR_UNSAT_BREAKER",
+        "instances": [
+            {"id": "agent_alpha", "executable": "lllayer", "role": "proponent"},
+            {"id": "agent_beta", "executable": "lllayer", "role": "opponent"},
+        ],
+        "routingMatrix": [
+            {"from": "agent_alpha", "to": ["agent_beta"]},
+            {"from": "agent_beta", "to": ["agent_alpha"]},
+        ],
+    }
+    config_path = tmp_path / "topology.json"
+    config_path.write_text(json.dumps(topology_data), encoding="utf-8")
+
+    datasets_dir = tmp_path / "datasets"
+    da = datasets_dir / "agent_alpha"
+    da.mkdir(parents=True)
+    (da / "ontology.smt2").write_text("(declare-sort S)\n", encoding="utf-8")
+    (da / "grammar.gf").write_text("abstract GA = {}\n", encoding="utf-8")
+    (da / "seed_payload.json").write_text(
+        json.dumps({
+            "sender": "agent_alpha",
+            "turn": 0,
+            "volatileState": {"internalTimeTick": 0},
+            "payload": {
+                "naturalLanguage": "Init alpha",
+                "abstractSyntaxTree": "TreeAlpha",
+                "smtConstraints": {"declarations": [], "assertions": ["(assert true)"], "z3Status": "sat"},
+            },
+        }),
+        encoding="utf-8",
+    )
+    (da / "turn_1_payload.json").write_text(
+        json.dumps({
+            "sender": "agent_alpha",
+            "recipient": "agent_beta",
+            "turn": 1,
+            "volatileState": {"internalTimeTick": 1},
+            "payload": {
+                "naturalLanguage": "Contradictory state violation",
+                "abstractSyntaxTree": "ViolateSafety",
+                "smtConstraints": {
+                    "declarations": ["(declare-const p Bool)"],
+                    "assertions": ["(assert p)", "(assert (not p))"],
+                    "z3Status": "unsat",
+                },
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    db = datasets_dir / "agent_beta"
+    db.mkdir(parents=True)
+    (db / "ontology.smt2").write_text("(declare-sort S)\n", encoding="utf-8")
+    (db / "grammar.gf").write_text("abstract GB = {}\n", encoding="utf-8")
+    (db / "seed_payload.json").write_text(
+        json.dumps({
+            "sender": "agent_beta",
+            "turn": 0,
+            "volatileState": {"internalTimeTick": 0},
+            "payload": {
+                "naturalLanguage": "Init beta",
+                "abstractSyntaxTree": "TreeBeta",
+                "smtConstraints": {"declarations": [], "assertions": ["(assert true)"], "z3Status": "sat"},
+            },
+        }),
+        encoding="utf-8",
+    )
+    return config_path, datasets_dir
+
+
+def test_cli_verdict_pass_on_sat_convergence(tmp_path, monkeypatch, capsys):
+    """The shipped topology converges on SAT: the CLI prints PASS and exits with code 0."""
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "lingologos-orchestrator",
+            "--config", "config/topology.json",
+            "--datasets", "datasets",
+            "--runtime-state", str(tmp_path / "runtime"),
+        ],
+    )
+    exit_code = cli.main()
+    out = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "Termination reason: SAT_CONVERGENCE" in out
+    assert "Verdict: PASS" in out
+
+
+def test_cli_verdict_fail_on_unsat_breaker(tmp_path, monkeypatch, capsys):
+    """A session tripping the UNSAT breaker prints FAIL and exits with code 1."""
+    config_path, datasets_dir = _write_unsat_session(tmp_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "lingologos-orchestrator",
+            "--config", str(config_path),
+            "--datasets", str(datasets_dir),
+            "--runtime-state", str(tmp_path / "runtime"),
+        ],
+    )
+    exit_code = cli.main()
+    out = capsys.readouterr().out
+
+    assert exit_code == 1
+    assert "Termination reason: UNSAT_BREAKER" in out
+    assert "Verdict: FAIL" in out

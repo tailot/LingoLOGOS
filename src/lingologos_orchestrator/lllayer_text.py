@@ -39,6 +39,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
+from .config import MODIFIER_WORDS
 from .lllayer_engine import IncrementalASTEngine, MockRunnerModel, SimpleASTGrammar
 from .lllayer_masker import NativeASTLogitsProcessor
 from .schema import OrchestratorError, TopologyConfig
@@ -57,19 +58,9 @@ MODIFIER_TOKEN = "MODIFIER"
 # Built-in AST alphabet of the node wrapper (historical names kept byte-identical).
 GENERIC_TOKENS = ["ROOT", OPEN_NODE, TRANSITION_TOKEN, "StateA", "StateB", CLOSE_NODE, "END", MODIFIER_TOKEN]
 
-# Words that make the optional modifier branch of the AST alphabet fire.
-MODIFIER_WORDS = {
-    "urgent",
-    "urgently",
-    "urgente",
-    "urgentemente",
-    "urgentement",
-    "urgenza",
-    "dringend",
-    "immediately",
-    "immediatamente",
-    "subito",
-}
+# Words that make the optional modifier branch of the AST alphabet fire live in the central
+# configuration module; the name is re-exported here so existing readers of this module keep
+# working unchanged.
 
 # Files that make a directory a self-contained release package.
 PACKAGE_TOKENIZER_FILE = "tokenizer.json"

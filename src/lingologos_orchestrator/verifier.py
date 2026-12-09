@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import List, Dict, Any, Optional, Set, Tuple
 import z3
 
+from .config import DEFAULT_SMT_TIMEOUT_MS
 from .schema import SMTConstraints
 
 
@@ -56,8 +57,9 @@ class Z3Verifier:
     FUN_PATTERN = re.compile(r"^\s*\(\s*declare-fun\s+([A-Za-z0-9_!@$%^&*+=<>.?-]+)", re.IGNORECASE)
     DECLARATION_PATTERNS = (SORT_PATTERN, CONST_PATTERN, FUN_PATTERN)
 
-    #: Default verification budget in milliseconds; None leaves Z3 unconstrained.
-    DEFAULT_TIMEOUT_MS: Optional[int] = 10_000
+    #: Default verification budget in milliseconds; None leaves Z3 unconstrained. The value
+    #: lives in the central configuration module so one review covers every budget.
+    DEFAULT_TIMEOUT_MS: Optional[int] = DEFAULT_SMT_TIMEOUT_MS
 
     def __init__(self, smt_context: Optional["z3.Context"] = None, timeout_ms: Optional[int] = None,
                  reuse_sessions: bool = True):

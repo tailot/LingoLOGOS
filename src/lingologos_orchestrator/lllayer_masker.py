@@ -174,9 +174,13 @@ class NativeASTLogitsProcessor:
 
     def __call__(self, input_ids: Iterable[int], logits: np.ndarray) -> np.ndarray:
         """Applies the volatile mask vector to the logits in-place."""
-        assert logits.shape[-1] == self.vocab_size, (
-            f"Logits trailing dimension {logits.shape[-1]} does not match vocab_size {self.vocab_size}"
-        )
+        # A shape mismatch is a caller error, not an internal invariant: it is reported as an
+        # explicit ValueError, because an assert would disappear under python -O and let the
+        # mask silently corrupt a logits vector of the wrong width.
+        if logits.shape[-1] != self.vocab_size:
+            raise ValueError(
+                f"Logits trailing dimension {logits.shape[-1]} does not match vocab_size {self.vocab_size}"
+            )
 
         if not logits.flags["C_CONTIGUOUS"] or logits.dtype != np.float32:
             logits = np.ascontiguousarray(logits, dtype=np.float32)

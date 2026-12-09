@@ -23,12 +23,13 @@ from .schema import (
     StaticValidationError,
     SMTVerificationError,
     GitTransportError,
+    TerminationCondition,
 )
 from .topology_ctrl import TopologyCtrlRegister
 from .verifier import Z3Verifier, SMTVerificationResult
 from .node_runner import NodeProcessRunner, HttpNodeRunner, ProcessExecutionError
 from .resolver import NodeResolver, resolve_node_transport
-from .event_bus import EventBus, DynamicNodeSpawner
+from .event_bus import EventBus
 from .solver_pool import SMTSolverPool, SolverTask
 from .consolidation import ModelConsolidator, ConsolidatedModel
 from .orchestrator import MultiInstanceOrchestrator, ExecutionResult, TurnRecord
@@ -61,6 +62,7 @@ __all__ = [
     "StaticValidationError",
     "SMTVerificationError",
     "GitTransportError",
+    "TerminationCondition",
     "Z3Verifier",
     "SMTVerificationResult",
     "NodeProcessRunner",
@@ -69,7 +71,6 @@ __all__ = [
     "NodeResolver",
     "resolve_node_transport",
     "EventBus",
-    "DynamicNodeSpawner",
     "SMTSolverPool",
     "SolverTask",
     "ModelConsolidator",

@@ -24,6 +24,8 @@ from .schema import (
     FederatedTopologyConfig,
     StaticValidationError,
     RoutingError,
+    OrchestratorError,
+    TerminationCondition,
 )
 from .verifier import Z3Verifier
 from .node_runner import NodeProcessRunner, HttpNodeRunner
@@ -63,7 +65,9 @@ class ExecutionResult:
     termination_reason: str
     records: List[TurnRecord] = field(default_factory=list)
     initial_states: Dict[str, Dict[str, Any]] = field(default_factory=dict)
-    success: bool = True
+    # The default is the pessimistic one: a result must state the reason it succeeded, so a
+    # construction site that forgets the verdict never reports a PASS by accident.
+    success: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -437,13 +441,28 @@ class MultiInstanceOrchestrator:
                 termination_reason="EMPTY_ROUTING_MATRIX",
                 records=[],
                 initial_states=initial_states_dict,
-                success=True,
+                # A topology without a single routing edge cannot certify anything: the session
+                # ends without executing a turn, and that is reported as a failed outcome.
+                success=False,
             )
 
         current_payload_by_node: Dict[str, Envelope] = dict(self.initial_envelopes)
         termination_reason = "MAX_TURNS_REACHED"
         terminated = False
         consecutive_sat_count = 0
+
+        # The declared termination policy is read once through the enum of the schema module:
+        # substring tests on the raw configuration string made the outcome of a session depend
+        # on hidden string details, while the enum names every policy the session can run.
+        condition = TerminationCondition.parse(self.config.terminationCondition)
+        unsat_breaker_armed = condition in (
+            TerminationCondition.UNSAT_BREAKER,
+            TerminationCondition.Z3_SAT_CONVERGENCE_OR_UNSAT_BREAKER,
+        )
+        sat_convergence_armed = condition in (
+            TerminationCondition.SAT_CONVERGENCE,
+            TerminationCondition.Z3_SAT_CONVERGENCE_OR_UNSAT_BREAKER,
+        )
 
         # Phase 03: Turn Loop (k = 1 ... maxTurns)
         for k in range(1, self.config.maxTurns + 1):
@@ -459,8 +478,18 @@ class MultiInstanceOrchestrator:
             # Volatile state with internal time tick (no persistent timestamps)
             volatile_state = VolatileState(internalTimeTick=k)
 
-            # Determine incoming message to pass to sender
-            prior_incoming = current_payload_by_node.get(recipient_id) or current_payload_by_node[sender_id]
+            # Determine incoming message to pass to sender. The sender reads the last envelope
+            # the routing matrix handed it: the previous output of the recipient when there is
+            # one, otherwise its own previous output. When neither exists the session cannot
+            # continue, and the failure is reported explicitly instead of raising a raw KeyError.
+            prior_incoming = current_payload_by_node.get(recipient_id)
+            if prior_incoming is None:
+                prior_incoming = current_payload_by_node.get(sender_id)
+            if prior_incoming is None:
+                raise OrchestratorError(
+                    f"No prior envelope available for turn {k}: node '{sender_id}' has neither an "
+                    f"incoming message from '{recipient_id}' nor a previous output of its own."
+                )
             input_envelope = Envelope(
                 sender=prior_incoming.sender,
                 recipient=sender_id,
@@ -504,21 +533,22 @@ class MultiInstanceOrchestrator:
                 envelope=output_envelope,
             )
 
-            # Phase 04: Termination Conditions Check
-            cond = self.config.terminationCondition
+            # Phase 04: Termination Conditions Check, driven by the declared policy enum.
 
-            # 1. UNSAT Breaker
-            if smt_result.is_unsat and ("UNSAT_BREAKER" in cond or cond == "Z3_SAT_CONVERGENCE_OR_UNSAT_BREAKER"):
+            # 1. UNSAT Breaker: an unsatisfiable verdict aborts the session only when the
+            # declared policy arms the breaker.
+            if smt_result.is_unsat and unsat_breaker_armed:
                 terminated = True
                 termination_reason = "UNSAT_BREAKER"
                 break
 
-            # 2. SAT Convergence Check
+            # 2. SAT Convergence Check: SAT across every routing edge in a row ends the
+            # session only when the declared policy arms convergence.
             if smt_result.is_sat:
                 consecutive_sat_count += 1
-                # If all edges or full round of instances have maintained SAT convergence
-                if consecutive_sat_count >= len(edges) and (
-                    "SAT_CONVERGENCE" in cond or cond == "Z3_SAT_CONVERGENCE_OR_UNSAT_BREAKER"
+                if (
+                    consecutive_sat_count >= len(edges)
+                    and sat_convergence_armed
                 ):
                     terminated = True
                     termination_reason = "SAT_CONVERGENCE"
@@ -530,6 +560,10 @@ class MultiInstanceOrchestrator:
             terminated = True
             termination_reason = "MAX_TURNS_REACHED"
 
+        # The verdict of the session is derived from its actual termination reason: only SAT
+        # convergence is a successful outcome. An UNSAT breaker abort, an exhausted turn budget
+        # and a topology without routing edges all report failure, so the CLI verdict line and
+        # the exit code never claim a PASS that the session did not earn.
         result = ExecutionResult(
             sessionId=self.config.sessionId,
             total_turns=len(records),
@@ -537,7 +571,7 @@ class MultiInstanceOrchestrator:
             termination_reason=termination_reason,
             records=records,
             initial_states=initial_states_dict,
-            success=True,
+            success=termination_reason == "SAT_CONVERGENCE",
         )
 
         # Write volatile session transcript to runtime_state
