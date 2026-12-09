@@ -31,6 +31,9 @@ class TerminationCondition(Enum):
     Z3_SAT_CONVERGENCE_OR_UNSAT_BREAKER = "Z3_SAT_CONVERGENCE_OR_UNSAT_BREAKER"
     #: The session runs until the declared maximum number of turns is exhausted.
     MAX_TURNS = "MAX_TURNS"
+    #: A fixed pipeline: the session runs its declared turn budget to the end, and completing
+    #: the budget is the prescribed successful completion of the session.
+    FIXED_PIPELINE = "FIXED_PIPELINE"
 
     @classmethod
     def parse(cls, text: str) -> Optional["TerminationCondition"]:

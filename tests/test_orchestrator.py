@@ -673,6 +673,98 @@ def test_termination_unsat_breaker(tmp_path):
     assert result.records[0].smt_result["is_unsat"] is True
 
 
+def _write_node_folder(datasets_dir, nid):
+    """Creates a minimal node folder with an ontology, a grammar and a SAT seed payload."""
+    nd = datasets_dir / nid
+    nd.mkdir(parents=True)
+    (nd / "ontology.smt2").write_text("(declare-sort S)\n", encoding="utf-8")
+    (nd / "grammar.gf").write_text("abstract G = {}\n", encoding="utf-8")
+    seed = {
+        "sender": nid,
+        "turn": 0,
+        "volatileState": {"internalTimeTick": 0},
+        "payload": {
+            "naturalLanguage": f"Init {nid}",
+            "abstractSyntaxTree": f"Tree {nid}",
+            "smtConstraints": {"declarations": [], "assertions": ["(assert true)"], "z3Status": "sat"},
+        },
+    }
+    (nd / "seed_payload.json").write_text(json.dumps(seed), encoding="utf-8")
+
+
+def test_termination_fixed_pipeline_budget_completion(tmp_path):
+    """A fixed pipeline session that runs its whole turn budget completes successfully."""
+    topology_data = {
+        "sessionId": "fixed-pipeline-session",
+        "maxTurns": 4,
+        "terminationCondition": "FIXED_PIPELINE",
+        "instances": [
+            {"id": "agent_alpha", "executable": "lllayer", "role": "proponent"},
+            {"id": "agent_beta", "executable": "lllayer", "role": "opponent"},
+        ],
+        "routingMatrix": [
+            {"from": "agent_alpha", "to": ["agent_beta"]},
+            {"from": "agent_beta", "to": ["agent_alpha"]},
+        ],
+    }
+    cfg = TopologyConfig.from_dict(topology_data)
+    datasets_dir = tmp_path / "datasets"
+    for nid in ["agent_alpha", "agent_beta"]:
+        _write_node_folder(datasets_dir, nid)
+
+    orch = MultiInstanceOrchestrator(
+        config=cfg,
+        datasets_dir=datasets_dir,
+        runtime_state_dir=tmp_path / "runtime_state",
+        workspace_dir=tmp_path,
+    )
+
+    result = orch.run_session()
+    assert result.terminated is True
+    assert result.termination_reason == "MAX_TURNS_REACHED"
+    assert result.total_turns == 4
+    # A fixed pipeline prescribes running its budget to the end: completing the budget is
+    # the completion the policy asked for, so the session reports success.
+    assert result.success is True
+
+
+def test_termination_sat_convergence_budget_exhaustion(tmp_path):
+    """A convergence-armed session that exhausts its budget without converging reports failure."""
+    topology_data = {
+        "sessionId": "starved-convergence-session",
+        "maxTurns": 2,
+        "terminationCondition": "SAT_CONVERGENCE",
+        "instances": [
+            {"id": "agent_alpha", "executable": "lllayer", "role": "proponent"},
+            {"id": "agent_beta", "executable": "lllayer", "role": "opponent"},
+            {"id": "agent_gamma", "executable": "lllayer", "role": "validator"},
+        ],
+        "routingMatrix": [
+            {"from": "agent_alpha", "to": ["agent_beta"]},
+            {"from": "agent_beta", "to": ["agent_gamma"]},
+            {"from": "agent_gamma", "to": ["agent_alpha"]},
+        ],
+    }
+    cfg = TopologyConfig.from_dict(topology_data)
+    datasets_dir = tmp_path / "datasets"
+    for nid in ["agent_alpha", "agent_beta", "agent_gamma"]:
+        _write_node_folder(datasets_dir, nid)
+
+    orch = MultiInstanceOrchestrator(
+        config=cfg,
+        datasets_dir=datasets_dir,
+        runtime_state_dir=tmp_path / "runtime_state",
+        workspace_dir=tmp_path,
+    )
+
+    result = orch.run_session()
+    assert result.terminated is True
+    assert result.termination_reason == "MAX_TURNS_REACHED"
+    # Convergence needs three consecutive SAT turns over the three routing edges; the turn
+    # budget ran out first, so the session never converged and reports failure.
+    assert result.success is False
+
+
 def test_volatile_time_increment():
     """Volatile internalTimeTick increments strictly per turn without persistent timestamp fields."""
     topology_path = Path("config/topology.json")

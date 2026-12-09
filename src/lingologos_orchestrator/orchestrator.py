@@ -560,10 +560,16 @@ class MultiInstanceOrchestrator:
             terminated = True
             termination_reason = "MAX_TURNS_REACHED"
 
-        # The verdict of the session is derived from its actual termination reason: only SAT
-        # convergence is a successful outcome. An UNSAT breaker abort, an exhausted turn budget
-        # and a topology without routing edges all report failure, so the CLI verdict line and
-        # the exit code never claim a PASS that the session did not earn.
+        # The verdict of the session is derived from its actual termination reason and from the
+        # declared policy. SAT convergence is always a successful outcome. An exhausted turn
+        # budget is a success only when the policy does not arm SAT convergence: a fixed
+        # pipeline (or a plain MAX_TURNS policy) prescribes running its budget to the end, and
+        # completing the budget is the completion that policy asked for. For a
+        # convergence-armed policy an exhausted budget means the session never converged and
+        # reports failure. An UNSAT breaker abort and a topology without routing edges always
+        # report failure, so the CLI verdict line and the exit code never claim a PASS that the
+        # session did not earn.
+        budget_completed = termination_reason == "MAX_TURNS_REACHED" and not sat_convergence_armed
         result = ExecutionResult(
             sessionId=self.config.sessionId,
             total_turns=len(records),
@@ -571,7 +577,7 @@ class MultiInstanceOrchestrator:
             termination_reason=termination_reason,
             records=records,
             initial_states=initial_states_dict,
-            success=termination_reason == "SAT_CONVERGENCE",
+            success=termination_reason == "SAT_CONVERGENCE" or budget_completed,
         )
 
         # Write volatile session transcript to runtime_state
