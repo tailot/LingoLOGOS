@@ -124,7 +124,7 @@ def test_repl_reports_an_unknown_command_and_keeps_serving():
 def test_repl_help_lists_the_internal_commands():
     result = session(["/help", "/esc"])
     assert result.returncode == 0
-    for command in ("/routes", "/nodes", "/format", "/esc"):
+    for command in ("/routes", "/nodes", "/reply", "/format", "/esc"):
         assert command in result.stdout
 
 
@@ -142,6 +142,74 @@ def test_repl_reports_a_missing_topology_before_the_first_sentence():
     )
     assert result.returncode == 2
     assert "topology configuration not found" in result.stderr
+
+
+# ---------------------------------------------------------------------------
+# The /reply command: the target node answers with its real envelope
+# ---------------------------------------------------------------------------
+def test_repl_reply_shows_the_target_node_envelope():
+    result = session(
+        [
+            "passa da agente alfa ad arbitro logico",
+            "/reply",
+            "/esc",
+        ]
+    )
+    assert result.returncode == 0
+    assert "( Transition agente_alfa arbitro_logico )" in result.stdout
+    # The reply is the envelope the routed target node builds for the sentence.
+    assert "reply from arbitro_logico (turn 1):" in result.stdout
+    assert "naturalLanguage: Node arbitro_logico formal state update." in result.stdout
+    assert "abstractSyntaxTree: StateUpdate (Step 1) (Node arbitro_logico)" in result.stdout
+    assert "recipient: agente_alfa" in result.stdout
+    # The sentence carries no SMT assertions, so the node reports that honestly.
+    assert "z3Status: no_assertions" in result.stdout
+
+
+def test_repl_reply_json_format_emits_the_full_envelope():
+    result = session(
+        [
+            "/format json",
+            "passa da agente alfa ad arbitro logico",
+            "/reply",
+            "/esc",
+        ]
+    )
+    assert result.returncode == 0
+    # The reply envelope is the last JSON object the session prints, after the routing one.
+    start = result.stdout.rindex("\n{\n")
+    envelope = json.loads(result.stdout[start + 1:])
+    assert envelope["sender"] == "arbitro_logico"
+    assert envelope["recipient"] == "agente_alfa"
+    assert envelope["payload"]["naturalLanguage"] == "Node arbitro_logico formal state update."
+    assert envelope["payload"]["smtConstraints"]["z3Status"] == "no_assertions"
+
+
+def test_repl_reply_without_a_route_is_refused_honestly():
+    result = session(["/reply", "/esc"])
+    assert result.returncode == 0
+    assert "nothing to answer yet" in result.stderr
+    assert "route a sentence first" in result.stderr
+
+
+def test_repl_reply_answers_an_explicit_node_even_before_any_route():
+    result = session(
+        [
+            "/reply arbitro_logico",
+            "passa da agente alfa ad arbitro logico",
+            "/esc",
+        ]
+    )
+    assert result.returncode == 0
+    # With no sentence routed yet, the named node answers the session itself.
+    assert "reply from arbitro_logico (turn 1):" in result.stdout
+    assert "recipient: session" in result.stdout
+
+
+def test_repl_reply_rejects_extra_arguments():
+    result = session(["/reply a b", "/esc"])
+    assert result.returncode == 0
+    assert "usage: /reply [node_id]" in result.stderr
 
 
 # ---------------------------------------------------------------------------

@@ -802,12 +802,14 @@ report, `--show-topology`, exit code 2 with a single English line on stderr and 
 query that needs no `--node-id`, the turn that still does, the stderr warning of the silent generic
 fallback, and the turn path unchanged when no query flag is present.
 
-The interactive session adds `tests/test_lllayer_repl.py` (12 tests): the routed session with the
+The interactive session adds `tests/test_lllayer_repl.py` (17 tests): the routed session with the
 topology banner, the `/routes` and `/nodes` listings, the refusal that suggests the closest declared
 name, the runtime `/format` switch, the clean exit on end of stdin, the unknown command that keeps the
 session serving, the help listing, the generic session without a topology, the missing topology refused
-before the first sentence, and the two gate tests: piped stdin without `--interactive` never opens the
-REPL, and `--one-shot` keeps the classic query behaviour.
+before the first sentence, the five `/reply` tests (the routed target envelope, its JSON shape, the
+honest refusal without a route, the explicit node answered before any route, the usage error), and the
+two gate tests: piped stdin without `--interactive` never opens the REPL, and `--one-shot` keeps the
+classic query behaviour.
 
 The hardware track adds two suites and one helper. `tests/asic_reference_model.py` is not a test file:
 it is an independent model of the chip, with its own dot product, its own `GF(2^8)` arithmetic over
@@ -1441,6 +1443,7 @@ topology negotiation, and in REPL mode neither `--node-id` nor `--node-dir` is r
 `--topology-config` loads, the session id with the node and route counts; a topology that does not
 load is a start-up error (one English line on stderr, exit code 2) rather than a per-line one. The
 internal commands are `/help`, `/routes` (the declared edges, aligned), `/nodes` (the declared ids),
+`/reply` (the envelope the target node answers with, below),
 `/format tree|report|json` (the answer shape switches at runtime; `tree` is the REPL default) and
 `/esc`. End of stdin and Ctrl+C exit with code 0, the same rule as the serve protocol. The prompt is
 printed only on a real terminal, so a scripted session that pipes its lines gets clean answer-only
@@ -1452,8 +1455,28 @@ with `difflib.get_close_matches` (standard library, cutoff 0.8, at most three hi
 misses are printed as `lllayer: hint: did you mean <spelling> (<node id>)?` lines. The user retypes a
 correct sentence instead of guessing which of ten node ids was meant.
 
-`tests/test_lllayer_repl.py` (12 tests) locks all of this, including the two gate tests that a piped
-envelope still answers as an envelope and that `--one-shot` keeps the one-shot output.
+**The node answers: `/reply`.** Routing shows where the sentence goes; `/reply` shows what the target
+says. After a successful route the session keeps that sentence and its result, and `/reply` (with an
+optional explicit node id) builds the incoming envelope from the routed sentence — sender the route
+source, recipient the target, no SMT assertions — and hands it to `generate_node_response`, the same
+function the turn mode and the resident serve mode call, so the answer is not a REPL invention. The
+output is the answer envelope itself: `naturalLanguage`, `abstractSyntaxTree`, the recipient and the
+verdict the node computed on the assertions that actually reached it. A free sentence carries no
+assertions, so the honest verdict is `no_assertions`; the node never fabricates a SAT verdict nobody
+ran. `/format json` emits the full envelope, `/reply <node_id>` names any node and, before any route,
+the node answers an empty message from the session.
+
+The response generator lives in `src/lingologos_orchestrator/node_reply.py` together with
+`check_assertion_status`, `load_seed_payload`, `run_constrained_ast_decoding` and
+`NO_ASSERTIONS_STATUS`, and `lllayer.py` re-exports all of them, so the turn path, the serve protocol
+and the tests reach the same names as before. The module exists because `lllayer.py` imports the
+REPL: keeping the generator inside the REPL would have closed the import cycle. Its `node_dir`
+argument is optional — an abstract topology node with no dataset folder skips the pre-recorded turn
+payload lookup and gets the deterministic answer.
+
+`tests/test_lllayer_repl.py` (17 tests) locks all of this, including the five `/reply` tests and the
+two gate tests that a piped envelope still answers as an envelope and that `--one-shot` keeps the
+one-shot output.
 
 ---
 

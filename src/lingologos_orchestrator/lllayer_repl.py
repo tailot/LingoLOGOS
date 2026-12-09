@@ -10,6 +10,12 @@ classic behaviour untouched), and ``--one-shot`` opts out explicitly while
 No edge is ever inferred: a sentence must name the two declared nodes, or the
 session refuses it and suggests the closest declared node spellings. The REPL
 adds a shell around the router, never a second router.
+
+The /reply command surfaces the other half of a routing: the envelope the
+target node answers with, built by the same :func:`generate_node_response` the
+turn mode uses. The verdict it carries is the one the node actually computed
+on the assertions that reached it, so a free sentence is honestly reported as
+"no_assertions" instead of a SAT verdict nobody ran.
 """
 
 import difflib
@@ -19,7 +25,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from .schema import OrchestratorError
+from .schema import Envelope, OrchestratorError, Payload, SMTConstraints, VolatileState
 from .lllayer_text import (
     GRAMMAR_AUTO,
     GRAMMAR_GENERIC,
@@ -30,6 +36,7 @@ from .lllayer_text import (
     render_report,
     route_text,
 )
+from .node_reply import NO_ASSERTIONS_STATUS, generate_node_response
 
 #: Prompt shown at the REPL. It is printed only on a real terminal, so a
 #: scripted session that pipes its lines gets clean answer-only output.
@@ -40,6 +47,7 @@ HELP_LINES = (
     "/help           show this help",
     "/routes         list the declared routes of the loaded topology",
     "/nodes          list the declared node ids",
+    "/reply [node]   show the envelope the target node answers with",
     "/format SHAPE   switch the answer shape: tree, report or json",
     "/esc            leave the session (end of stdin and Ctrl+C do the same)",
     "any other line  a sentence to route through the loaded grammar",
@@ -100,7 +108,7 @@ def print_banner(binding: Optional[TopologyBinding], grammar: str, output_format
         )
     else:
         print("no topology loaded: /routes and /nodes need --topology-config PATH")
-    print("commands: /help /routes /nodes /format /esc")
+    print("commands: /help /routes /nodes /reply /format /esc")
 
 
 def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
@@ -132,6 +140,9 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
     print_banner(binding, args.grammar, output_format)
 
     warned_generic = False
+    # The last routed line and its result, kept so /reply can answer the target node
+    # with the sentence the session just routed. None until the first successful route.
+    last_route = None
     while True:
         try:
             line = input(PROMPT if show_prompt else "")
@@ -163,6 +174,56 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
                 else:
                     for node_id in binding.node_ids:
                         print(node_id)
+                continue
+            if command == "/reply":
+                parts = line.split()
+                if len(parts) > 2:
+                    print("lllayer: usage: /reply [node_id]", file=sys.stderr)
+                    continue
+                target = parts[1] if len(parts) == 2 else ""
+                if last_route is not None:
+                    sentence, last_result = last_route
+                    route = last_result.evidence.get("route") or {}
+                    source = str(route.get("source") or "session")
+                    tree = last_result.tree
+                    if not target:
+                        target = str(route.get("target") or "")
+                else:
+                    # No sentence routed yet: the named node still answers, to an empty
+                    # incoming message from the session itself.
+                    sentence, source, tree = "", "session", ""
+                if not target:
+                    print(
+                        "lllayer: nothing to answer yet: route a sentence first, "
+                        "or name a node: /reply <node_id>",
+                        file=sys.stderr,
+                    )
+                    continue
+                # The sentence carries no SMT assertions of its own: the incoming envelope
+                # reports that honestly, and the node recomputes the verdict on whatever
+                # assertions actually reach it.
+                incoming = Envelope(
+                    sender=source,
+                    recipient=target,
+                    turn=1,
+                    volatileState=VolatileState(internalTimeTick=0),
+                    payload=Payload(
+                        naturalLanguage=sentence,
+                        abstractSyntaxTree=tree,
+                        smtConstraints=SMTConstraints(z3Status=NO_ASSERTIONS_STATUS),
+                    ),
+                )
+                reply = generate_node_response(target, "proponent", node_dir, incoming)
+                if output_format == "json":
+                    print(json.dumps(reply.to_dict(), indent=2))
+                else:
+                    print(
+                        "reply from " + reply.sender + " (turn " + str(reply.turn) + "):"
+                        + "\n  naturalLanguage: " + reply.payload.naturalLanguage
+                        + "\n  abstractSyntaxTree: " + reply.payload.abstractSyntaxTree
+                        + "\n  recipient: " + str(reply.recipient)
+                        + "\n  z3Status: " + reply.payload.smtConstraints.z3Status
+                    )
                 continue
             if command == "/format":
                 parts = line.split()
@@ -213,3 +274,4 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
             print(json.dumps(result.to_dict(), indent=2))
         else:
             print(render_report(result))
+        last_route = (line, result)

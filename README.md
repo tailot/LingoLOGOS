@@ -843,10 +843,17 @@ lllayer --topology-config datasets/genesis/topology.json
 lllayer interactive query mode
 grammar: auto   format: tree
 topology: lingologos-genesis-01, 10 nodes, 10 declared routes
-commands: /help /routes /nodes /format /esc
+commands: /help /routes /nodes /reply /format /esc
 
 > passa dal domain math al reader b
 ( Transition domain_math reader_b )
+
+> /reply
+reply from reader_b (turn 1):
+  naturalLanguage: Node reader_b formal state update.
+  abstractSyntaxTree: StateUpdate (Step 1) (Node reader_b)
+  recipient: domain_math
+  z3Status: no_assertions
 
 > /routes
 intake            -> closer
@@ -862,7 +869,10 @@ pipe, `--one-shot` forbids it, and `--data`, `--data-file` or `--route` with the
 win over it. Inside the session `/routes` and `/nodes` list what the topology declares, `/format
 tree|report|json` switches the answer shape at runtime, `/esc` (or end of stdin, or Ctrl+C) leaves
 with exit code 0, and a refused sentence comes back with a hint naming the closest declared node
-spelling, so a typo in one of ten node ids costs one retype instead of a guess.
+spelling, so a typo in one of ten node ids costs one retype instead of a guess. `/reply` shows the
+other half of a routing: the envelope the target node really answers with — natural language, AST
+and the verdict computed on the assertions that reached it. A free sentence carries no assertions,
+so the honest verdict is `no_assertions`; the node never fabricates a SAT verdict nobody ran.
 Section 7.8 of `doc/TECHNICAL_DOCUMENTATION.md` states the invariants and the measured commands.
 
 ---

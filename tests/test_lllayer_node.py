@@ -142,6 +142,18 @@ def test_generate_node_response_keeps_turn_payload_verbatim(tmp_path):
     assert out.recipient == "node_b"
 
 
+def test_generate_node_response_answers_abstract_nodes_without_a_folder():
+    """A topology node with no dataset folder (node_dir None) answers deterministically."""
+    # The REPL reaches abstract topology nodes this way: there is no folder to consult,
+    # so the pre-recorded turn payload lookup is skipped and the generator runs directly.
+    out = generate_node_response("closer", "proponent", None, _incoming([], ["(assert true)"]))
+    assert out.sender == "closer"
+    assert out.recipient == "node_b"
+    assert out.payload.naturalLanguage == "Node closer formal state update."
+    # The verdict is the one the solver computed on the assertion that reached the node.
+    assert out.payload.smtConstraints.z3Status == "sat"
+
+
 # ---------------------------------------------------------------------------
 # 2. Resident serve mode: the line delimited request loop
 # ---------------------------------------------------------------------------
