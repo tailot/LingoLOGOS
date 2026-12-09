@@ -4,6 +4,8 @@ The bridge never names a bundle, so the fast tests build fake bundles in
 temporary folders that carry the capability contract and nothing else, and one
 slow golden test checks the real bundle of the repository: an in-process answer
 and the bundled subprocess answer carry the same verdict for the same sentence.
+The golden test skips itself when the real bundle is absent, because datasets/
+stays out of git by policy and a fresh checkout carries no genesis topology.
 """
 
 import json
@@ -319,6 +321,10 @@ def test_run_returns_the_pipeline_outcome_of_the_bundle(tmp_path, clean_imports)
 # The golden equivalence on the real bundle (slow: one subprocess ask)
 # ---------------------------------------------------------------------------
 @pytest.mark.slow
+@pytest.mark.skipif(
+    not GENESIS_TOPOLOGY_FILE.is_file(),
+    reason="the genesis bundle is not committed: datasets/ stays out of git by policy",
+)
 def test_inline_and_subprocess_verdicts_agree_on_the_real_bundle():
     """The promise of the bridge on the real bundle: one sentence, one verdict."""
     bridge = GatewayBridge(GENESIS_TOPOLOGY_FILE)

@@ -13,6 +13,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TOPOLOGY_FILE = REPO_ROOT / "config" / "topology.json"
 GENESIS_TOPOLOGY_FILE = REPO_ROOT / "datasets" / "genesis" / "topology.json"
@@ -78,6 +80,10 @@ def test_repl_routes_sentences_and_lists_the_topology():
     assert not any(line.startswith("> ") for line in result.stdout.splitlines())
 
 
+@pytest.mark.skipif(
+    not GENESIS_TOPOLOGY_FILE.is_file(),
+    reason="the genesis bundle is not committed: datasets/ stays out of git by policy",
+)
 def test_repl_banner_reports_the_genesis_topology():
     result = run_lllayer(
         ["--interactive", "--topology-config", str(GENESIS_TOPOLOGY_FILE)],
@@ -230,6 +236,10 @@ def test_repl_ask_on_a_topology_without_a_gateway_is_refused_honestly():
     assert "gateway answer" not in result.stdout
 
 
+@pytest.mark.skipif(
+    not GENESIS_TOPOLOGY_FILE.is_file(),
+    reason="the genesis bundle is not committed: datasets/ stays out of git by policy",
+)
 def test_repl_ask_shows_the_real_genesis_answer():
     result = run_lllayer(
         ["--interactive", "--topology-config", str(GENESIS_TOPOLOGY_FILE)],
