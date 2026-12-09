@@ -74,6 +74,20 @@ PROJECT_IDENTIFIERS = (
     "grammar.json",
     "grammar.yaml",
     "synthesize.py",
+    # Subtrees of the export, which the workspace profile names. The gate catches
+    # them in the path forms in which a folder reference really appears; the bare
+    # role names ("gds", "lef", "def", "sdc", ...) and the profile key names
+    # ("factory", "netlists", ...) are workbench vocabulary the panels carry by
+    # design, so only the separator forms below are guarded.
+    "factory/",
+    "visualization_board/",
+    "system_board/",
+    "netlists/",
+    "/gds",
+    "/lef",
+    "/def",
+    "/sdc",
+    "/reports",
 )
 PROFILE_MODULE = GUI / "model" / "profile.py"
 

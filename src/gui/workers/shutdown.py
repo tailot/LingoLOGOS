@@ -44,6 +44,25 @@ def shutdown_thread(worker: Any, wait_ms: int = DEFAULT_WAIT_MS) -> bool:
     return worker.wait(int(wait_ms))
 
 
+def _worker_name(worker: Any, index: int) -> str:
+    """The name to report for a worker that did not come back.
+
+    ``objectName`` is a method, so it is called: reading the attribute itself always
+    yields a bound method, which is truthy and useless in a log line. A worker whose
+    name was never set falls back to its class, and the class of a plain object can
+    never be empty, so the index fallback is only there for shape.
+    """
+    name_getter = getattr(worker, "objectName", None)
+    name = ""
+    if callable(name_getter):
+        try:
+            name = str(name_getter() or "")
+        except RuntimeError:
+            # The C++ side of a deleted object refuses to answer; the class still can.
+            name = ""
+    return name or type(worker).__name__ or f"worker {index}"
+
+
 def shutdown_threads(workers: Iterable[Any], wait_ms: int = DEFAULT_WAIT_MS) -> Optional[str]:
     """Bring a group of workers back, returning the name of the first one that did not.
 
@@ -52,7 +71,7 @@ def shutdown_threads(workers: Iterable[Any], wait_ms: int = DEFAULT_WAIT_MS) -> 
     """
     for index, worker in enumerate(workers):
         if not shutdown_thread(worker, wait_ms):
-            return getattr(worker, "objectName", None) or type(worker).__name__ or f"worker {index}"
+            return _worker_name(worker, index)
     return None
 
 

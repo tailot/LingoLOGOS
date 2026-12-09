@@ -19,9 +19,11 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence
+from typing import Deque, Dict, List, Optional, Sequence
 
 from PyQt6.QtCore import QThread, pyqtSignal
 
@@ -35,6 +37,16 @@ _WARNISH = re.compile(r"(warning|warn|deprecated)", re.IGNORECASE)
 # it runs: on Windows that is one creation flag, and zero means "nothing to add" on the
 # platforms that have no consoles to hide.
 NO_WINDOW_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+# Output lines the runner keeps for the diagnostics summary of a finished run. A deque
+# bounded to this size drops the oldest line by itself, so a long simulation cannot
+# grow the buffer without limit and the bounded drop is not an O(n) list surgery.
+TAIL_LINES = 400
+
+# Grace period a terminated process gets before it is killed, in seconds. A tool that
+# ignores a termination request is killed on a timer, so the thread that asked for the
+# stop, which is often the interface thread, never waits on a stubborn child.
+TERMINATE_GRACE_SECONDS = 2.0
 
 # Values of the built in workspace profile, kept as module constants for callers that
 # want the defaults. Every function below reads the profile of the workspace it is
@@ -335,6 +347,56 @@ def build_verilator_plan(root: Path, source: Path, top_module: str = "") -> Tool
     )
 
 
+def start_plan_process(plan: ToolPlan) -> subprocess.Popen:
+    """Start the process one plan describes, with the settings every worker shares.
+
+    One place holds the launch flags so the streaming runner and the query worker can
+    never drift apart: output merged into stdout, text decoded as UTF with replacement
+    so one bad byte never kills a run, no console window spawned on Windows, and the
+    environment of the plan laid over a copy of this process environment.
+    """
+    environment = dict(os.environ)
+    environment.update(plan.env)
+    return subprocess.Popen(
+        [plan.program, *plan.args],
+        cwd=plan.cwd or None,
+        env=environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        stdin=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        creationflags=NO_WINDOW_FLAGS,
+    )
+
+
+def terminate_process(process: subprocess.Popen, grace_seconds: float = TERMINATE_GRACE_SECONDS) -> None:
+    """Ask a process to terminate, and arm a kill if it ignores the request.
+
+    The escalation runs on a daemon timer thread, so the caller, which is often the
+    interface thread, never waits on a stubborn child: past the grace deadline the
+    timer kills the process when it is still alive. Terminating an already dead
+    process is harmless, so callers do not need to guard the call itself.
+    """
+    try:
+        process.terminate()
+    except OSError:
+        return
+
+    def escalate() -> None:
+        if process.poll() is None:
+            try:
+                process.kill()
+            except OSError:
+                pass
+
+    timer = threading.Timer(grace_seconds, escalate)
+    timer.daemon = True
+    timer.start()
+
+
 class CommandWorker(QThread):
     """Run one program, streaming its merged output to the console as it arrives."""
 
@@ -346,8 +408,14 @@ class CommandWorker(QThread):
         super().__init__(parent)
         self._plan = plan
         self._process: Optional[subprocess.Popen] = None
+        # The process is assigned on the worker thread and read by stop on the
+        # interface thread, and a stop can land while the process is being started:
+        # the lock guards the hand over, and the flag lets the worker honour a stop
+        # that arrived before the process existed instead of running to completion.
+        self._process_lock = threading.Lock()
+        self._stop_requested = False
         self._verdict: Optional[str] = None
-        self._tail: List[str] = []
+        self._tail: Deque[str] = deque(maxlen=TAIL_LINES)
 
     @property
     def plan(self) -> ToolPlan:
@@ -368,44 +436,43 @@ class CommandWorker(QThread):
             self.ended.emit(-1, "blocked")
             return
         try:
-            environment = None
-            if plan.env:
-                environment = dict(os.environ)
-                environment.update(plan.env)
-            self._process = subprocess.Popen(
-                [plan.program, *plan.args],
-                cwd=plan.cwd or None,
-                env=environment,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                creationflags=NO_WINDOW_FLAGS,
-            )
+            process = start_plan_process(plan)
         except OSError as exc:
             self.line_ready.emit(f"cannot start {plan.program}: {exc}", "error")
             self.ended.emit(-1, "start failed")
             return
-        handle = self._process.stdout
+        with self._process_lock:
+            self._process = process
+            raced = self._stop_requested
+        if raced:
+            # A stop arrived while the process was starting: honour it now, so a run
+            # the caller already cancelled never reaches completion. The read loop
+            # below then sees a dead process and reports its exit code.
+            terminate_process(process)
+        handle = process.stdout
         if handle is None:
             self.line_ready.emit("the program produced no output stream", "warn")
             self.ended.emit(-1, "no stream")
             return
-        for raw in handle:
-            line = raw.rstrip("\n")
-            if not line:
-                continue
-            verdict = verdict_of_line(line)
-            if verdict:
-                self._verdict = verdict
-            self._tail.append(line)
-            if len(self._tail) > 400:
-                del self._tail[0]
-            self.line_ready.emit(line, classify_line(line))
-        code = int(self._process.wait())
+        try:
+            for raw in handle:
+                line = raw.rstrip("\n")
+                if not line:
+                    continue
+                verdict = verdict_of_line(line)
+                if verdict:
+                    self._verdict = verdict
+                self._tail.append(line)
+                self.line_ready.emit(line, classify_line(line))
+        finally:
+            # The read end of the pipe belongs to this worker: closing it here ends
+            # the run without leaking one file descriptor per started program. The
+            # loop only ends on end of file, so the process is done writing by now.
+            try:
+                handle.close()
+            except OSError:
+                pass
+        code = int(process.wait())
         self.ended.emit(code, self.summary())
 
     def summary(self) -> str:
@@ -415,15 +482,14 @@ class CommandWorker(QThread):
 
     def stop(self) -> None:
         """Ask the process to stop; the wait loop in run reports the exit code."""
-        process = self._process
+        with self._process_lock:
+            self._stop_requested = True
+            process = self._process
         if process is not None and process.poll() is None:
-            try:
-                process.terminate()
-            except OSError:
-                pass
+            terminate_process(process)
 
     def tail(self, count: int = 40) -> List[str]:
-        return self._tail[-count:]
+        return list(self._tail)[-count:]
 
 
 class ScanWorker(QThread):
@@ -501,5 +567,7 @@ __all__ = [
     "probe_verilator",
     "python_path_entries",
     "python_path_for",
+    "start_plan_process",
+    "terminate_process",
     "verdict_of_line",
 ]

@@ -317,21 +317,14 @@ def _die_name_at(board: BoardDescriptor, index: int) -> str:
     return f"node_{index}"
 
 
-def parse_board_verilog(path: Path) -> BoardDescriptor:
-    """Read the exported board wrapper and return the board it describes.
+def _die_names_from_instances(
+    clean: str,
+) -> Tuple[List[str], List[Tuple[str, str, Dict[str, str], int]], List[Tuple[str, str, Dict[str, str], int]]]:
+    """Die names in file order, plus the switch and chip instances that carry them.
 
-    Die count, node ids, routing masks, channel slots, link channels and pin stacks
-    are all results of the read: the function contains no die count and no agent name.
+    Chip instances name the dies when the wrapper has any; switch instances are the
+    fallback, and a wrapper with neither yields no names at all.
     """
-    text = Path(path).read_text(encoding="utf-8", errors="replace")
-    clean = strip_comments(text)
-    board = BoardDescriptor(name=Path(path).stem, source=Path(path), provenance="verilog-board")
-
-    header = re.search(r"^\s*module\s+(?P<name>\w+)", clean, re.MULTILINE)
-    if header:
-        board.name = header.group("name")
-    board.parameters = read_parameters(clean)
-
     instances = find_instances(clean)
     switches = [(m, i, c, ln) for m, i, c, ln in instances if i.startswith("u_switch_")]
     chips = [(m, i, c, ln) for m, i, c, ln in instances if i.startswith("u_chip_")]
@@ -343,7 +336,11 @@ def parse_board_verilog(path: Path) -> BoardDescriptor:
     if not names:
         for _, instance, _, _ in switches + chips:
             names.append(instance.split("_", 2)[-1])
+    return names, switches, chips
 
+
+def _build_dies(board: BoardDescriptor, names: Sequence[str]) -> Dict[str, BoardDie]:
+    """One die per name, in file order, returned keyed by name for the passes below."""
     mask_width = int(board.parameters.get("MAX_NODES", 0))
     for position, name in enumerate(names):
         board.dies.append(
@@ -356,91 +353,88 @@ def parse_board_verilog(path: Path) -> BoardDescriptor:
                 mask_width=mask_width or 1,
             )
         )
-    by_name = {die.name: die for die in board.dies}
+    return {die.name: die for die in board.dies}
 
-    for module, instance, connections, line in switches:
-        die_name = instance[len("u_switch_"):]
-        die = by_name.get(die_name)
-        if die is None:
-            board.warnings.append(f"switch instance {instance} at line {line} has no matching die")
-            continue
-        die.switch_module = module
-        die.switch_instance = instance
-        die.line = line
-        node_id_value = parse_verilog_literal(connections.get("node_id", ""))[1]
-        if node_id_value is not None:
-            die.node_id = node_id_value
-        total_value = parse_verilog_literal(connections.get("total_nodes", ""))[1]
-        if total_value is not None:
-            die.total_nodes = total_value
-        mask_literal = connections.get("routing_mask", "")
-        width, mask_value = parse_verilog_literal(mask_literal)
-        if mask_value is None:
-            board.warnings.append(f"routing_mask of {die_name} is not a readable literal: {mask_literal}")
-        else:
-            die.routing_mask = mask_value
-            if width:
-                die.mask_width = max(die.mask_width, width)
-        die.standalone = connections.get("standalone", "").replace(" ", "") in ("1'b1", "1", "true")
-        if die.node_id != die.index:
-            board.warnings.append(
-                f"{die_name}: node_id {die.node_id} differs from position {die.index} in the file"
-            )
 
-    for module, instance, connections, line in chips:
-        die = by_name.get(instance[len("u_chip_"):])
-        if die is not None:
-            die.chip_module = module
-            die.chip_instance = instance
-            if die.line == 0:
-                die.line = line
+def _apply_switch_connections(board: BoardDescriptor, die: BoardDie, connections: Dict[str, str]) -> None:
+    """Carry one switch instance's connections onto its die, and record what cannot be read."""
+    node_id_value = parse_verilog_literal(connections.get("node_id", ""))[1]
+    if node_id_value is not None:
+        die.node_id = node_id_value
+    total_value = parse_verilog_literal(connections.get("total_nodes", ""))[1]
+    if total_value is not None:
+        die.total_nodes = total_value
+    mask_literal = connections.get("routing_mask", "")
+    width, mask_value = parse_verilog_literal(mask_literal)
+    if mask_value is None:
+        board.warnings.append(f"routing_mask of {die.name} is not a readable literal: {mask_literal}")
+    else:
+        die.routing_mask = mask_value
+        if width:
+            die.mask_width = max(die.mask_width, width)
+    die.standalone = connections.get("standalone", "").replace(" ", "") in ("1'b1", "1", "true")
+    if die.node_id != die.index:
+        board.warnings.append(
+            f"{die.name}: node_id {die.node_id} differs from position {die.index} in the file"
+        )
 
-    for line_text in text.splitlines():
-        match = _PORT.match(line_text)
-        if match:
-            direction = match.group("direction")
-            ranges = re.findall(r"\[[^\]]*\]", match.group("range") or "")
-            raw_range = ranges[0] if ranges else ""
-            width, dtype = resolve_range(raw_range, board.parameters)
-            signed = (match.group("signed") or "").strip()
-            port_name = match.group("name")
-            pin = PinSpec(
-                name=port_name,
-                direction=direction,
-                width=width,
-                dtype=f"signed {dtype}" if signed else dtype,
-                raw_range=raw_range,
-            )
-            board.top_ports.append(pin)
-            owner = next((d for d in board.dies if port_name.startswith(f"{d.name}_")), None)
-            if owner is not None:
-                pin.die_name = owner.name
-                pin.name = port_name[len(owner.name) + 1:]
-                owner.pins.append(pin)
-            continue
-        array_match = _ARRAY_PORTS.match(line_text)
-        if array_match and board.dies:
-            port_name = array_match.group("name")
-            owner = next((d for d in board.dies if port_name.startswith(f"{d.name}_")), None)
-            if owner is None:
-                continue
-            direction = array_match.group("direction")
-            slot = int(array_match.group("slot"))
-            short = port_name[len(owner.name) + 1:]
-            pin = PinSpec(
-                name=short,
-                direction=direction,
-                width=owner_channel_width(short, board.parameters),
-                dtype="channel",
-                die_name=owner.name,
-                slot=slot,
-            )
-            owner.channel_slots = max(owner.channel_slots, slot + 1)
-            if slot < owner.mask_width and not owner.is_enabled(slot):
-                owner.tied_slots.append(slot)
-            board.top_ports.append(pin)
-            owner.pins.append(pin)
 
+def _read_top_port(line_text: str, board: BoardDescriptor) -> bool:
+    """Read one plain port line; True when it was a port, False to keep scanning."""
+    match = _PORT.match(line_text)
+    if match is None:
+        return False
+    direction = match.group("direction")
+    ranges = re.findall(r"\[[^\]]*\]", match.group("range") or "")
+    raw_range = ranges[0] if ranges else ""
+    width, dtype = resolve_range(raw_range, board.parameters)
+    signed = (match.group("signed") or "").strip()
+    port_name = match.group("name")
+    pin = PinSpec(
+        name=port_name,
+        direction=direction,
+        width=width,
+        dtype=f"signed {dtype}" if signed else dtype,
+        raw_range=raw_range,
+    )
+    board.top_ports.append(pin)
+    owner = next((d for d in board.dies if port_name.startswith(f"{d.name}_")), None)
+    if owner is not None:
+        pin.die_name = owner.name
+        pin.name = port_name[len(owner.name) + 1:]
+        owner.pins.append(pin)
+    return True
+
+
+def _read_channel_port(line_text: str, board: BoardDescriptor) -> None:
+    """Read one packed-array channel line: a slot of its owner die, when there is one."""
+    array_match = _ARRAY_PORTS.match(line_text)
+    if array_match is None or not board.dies:
+        return
+    port_name = array_match.group("name")
+    owner = next((d for d in board.dies if port_name.startswith(f"{d.name}_")), None)
+    if owner is None:
+        return
+    direction = array_match.group("direction")
+    slot = int(array_match.group("slot"))
+    short = port_name[len(owner.name) + 1:]
+    pin = PinSpec(
+        name=short,
+        direction=direction,
+        width=owner_channel_width(short, board.parameters),
+        dtype="channel",
+        die_name=owner.name,
+        slot=slot,
+    )
+    owner.channel_slots = max(owner.channel_slots, slot + 1)
+    if slot < owner.mask_width and not owner.is_enabled(slot):
+        owner.tied_slots.append(slot)
+    board.top_ports.append(pin)
+    owner.pins.append(pin)
+
+
+def _record_tie_offs(board: BoardDescriptor, by_name: Dict[str, BoardDie], clean: str) -> None:
+    """Record the slots the wrapper ties off explicitly, once per die and slot."""
     for match in _TIE_OFF.finditer(clean):
         die = by_name.get(match.group("die"))
         if die is not None:
@@ -448,9 +442,9 @@ def parse_board_verilog(path: Path) -> BoardDescriptor:
             if slot not in die.tied_slots:
                 die.tied_slots.append(slot)
 
-    if not board.dies:
-        board.warnings.append("no u_chip_* or u_switch_* instance found in the board wrapper")
 
+def _read_link_comments(board: BoardDescriptor, text: str) -> None:
+    """The links the wrapper's link comments describe, with their signal counts."""
     link_matches = list(_LINK_COMMENT.finditer(text))
     for position, match in enumerate(link_matches):
         end = link_matches[position + 1].start() if position + 1 < len(link_matches) else len(text)
@@ -474,25 +468,84 @@ def parse_board_verilog(path: Path) -> BoardDescriptor:
             )
         )
 
-    if not board.links:
-        for die in board.dies:
-            for bit in die.enabled_slots():
-                if bit == die.node_id:
-                    continue
-                board.links.append(
-                    BoardLink(
-                        index=len(board.links),
-                        source_index=die.node_id,
-                        target_index=bit,
-                        source_name=die.name,
-                        target_name=_die_name_at(board, bit),
-                        signal_count=0,
-                        slot_source=bit,
-                        slot_target=die.node_id,
-                    )
+
+def _derive_links_from_masks(board: BoardDescriptor) -> None:
+    """The links the routing masks imply, used when the wrapper has no link comment."""
+    for die in board.dies:
+        for bit in die.enabled_slots():
+            if bit == die.node_id:
+                continue
+            board.links.append(
+                BoardLink(
+                    index=len(board.links),
+                    source_index=die.node_id,
+                    target_index=bit,
+                    source_name=die.name,
+                    target_name=_die_name_at(board, bit),
+                    signal_count=0,
+                    slot_source=bit,
+                    slot_target=die.node_id,
                 )
-        if board.links:
-            board.warnings.append("links derived from routing masks because the wrapper has no link comment")
+            )
+    if board.links:
+        board.warnings.append("links derived from routing masks because the wrapper has no link comment")
+
+
+def parse_board_verilog(path: Path) -> BoardDescriptor:
+    """Read the exported board wrapper and return the board it describes.
+
+    Die count, node ids, routing masks, channel slots, link channels and pin stacks
+    are all results of the read: the function contains no die count and no agent name.
+    The read runs as named passes over the file: instances become dies, switch and
+    chip instances describe the dies, port lines describe the pins, tie-off
+    assignments and link comments describe the wiring, and a wrapper without link
+    comments falls back to the links its routing masks imply.
+    """
+    text = Path(path).read_text(encoding="utf-8", errors="replace")
+    clean = strip_comments(text)
+    board = BoardDescriptor(name=Path(path).stem, source=Path(path), provenance="verilog-board")
+
+    header = re.search(r"^\s*module\s+(?P<name>\w+)", clean, re.MULTILINE)
+    if header:
+        board.name = header.group("name")
+    board.parameters = read_parameters(clean)
+
+    names, switches, chips = _die_names_from_instances(clean)
+    by_name = _build_dies(board, names)
+
+    for module, instance, connections, line in switches:
+        die_name = instance[len("u_switch_"):]
+        die = by_name.get(die_name)
+        if die is None:
+            board.warnings.append(f"switch instance {instance} at line {line} has no matching die")
+            continue
+        die.switch_module = module
+        die.switch_instance = instance
+        die.line = line
+        _apply_switch_connections(board, die, connections)
+
+    for module, instance, connections, line in chips:
+        die = by_name.get(instance[len("u_chip_"):])
+        if die is not None:
+            die.chip_module = module
+            die.chip_instance = instance
+            if die.line == 0:
+                die.line = line
+
+    for line_text in text.splitlines():
+        if _read_top_port(line_text, board):
+            continue
+        _read_channel_port(line_text, board)
+
+    _record_tie_offs(board, by_name, clean)
+
+    if not board.dies:
+        board.warnings.append("no u_chip_* or u_switch_* instance found in the board wrapper")
+
+    _read_link_comments(board, text)
+
+    if not board.links:
+        _derive_links_from_masks(board)
     return board
 
 
@@ -678,12 +731,23 @@ class ArtifactIndex:
         items = self.roles.get(role, [])
         return items[0].path if items else None
 
+    @staticmethod
+    def _modified_time(item: Any) -> float:
+        """Modification time of one artifact; a file the scan already lost ranks last."""
+        try:
+            return item.path.stat().st_mtime
+        except OSError:
+            return 0.0
+
     def newest(self, role: str, hint: str = "") -> Optional[Path]:
         """Return the path of the newest artifact of a role, like ``first`` does."""
         items = [item for item in self.roles.get(role, []) if hint.lower() in item.path.name.lower()]
         if not items:
             return None
-        return max(items, key=lambda item: item.path.stat().st_mtime).path
+        # A file the scan saw can be deleted before this query runs, so the timestamp
+        # is read defensively: a vanished artifact ranks last instead of raising out
+        # of the panel that asked for the newest file.
+        return max(items, key=self._modified_time).path
 
     def counts(self) -> Dict[str, int]:
         return {role: len(items) for role, items in self.roles.items()}

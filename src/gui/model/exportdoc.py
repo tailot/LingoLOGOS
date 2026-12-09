@@ -31,8 +31,18 @@ STATUS_GENERATED = "GENERATED"
 STATUS_MISSING = "MISSING"
 KNOWN_STATUSES = (STATUS_COPIED, STATUS_GENERATED, STATUS_MISSING)
 
-FACTORY_FAMILY = "factory"
-BOARD_FAMILY = "visualization_board"
+def _family_folder(key: str) -> str:
+    """Folder name the profile gives a directory key: the last part of its path."""
+    value = DEFAULT_PROFILE.directory(key).replace("\\", "/").strip("/")
+    return value.rsplit("/", 1)[-1] if value else ""
+
+
+# The two export subtrees are named by the workspace profile, never spelled out here:
+# the manifest reader only needs their folder names to group artifact paths, so it
+# asks the default profile, and a workspace that renames a subtree through
+# ``workbench.json`` is grouped under the name its own profile gives it.
+FACTORY_FAMILY = _family_folder("factory")
+BOARD_FAMILY = _family_folder("visualization_board")
 FAMILY_LABELS = {
     FACTORY_FAMILY: "foundry and signoff",
     BOARD_FAMILY: "board and simulation",
@@ -56,9 +66,11 @@ def family_of(artifact: str) -> str:
     if not parts:
         return ""
     head = parts[0].lower()
-    if head == FACTORY_FAMILY or head.startswith(FACTORY_FAMILY):
+    # An empty family name would make every path match, so a profile that switches a
+    # subtree off leaves its paths grouped under their own head instead.
+    if FACTORY_FAMILY and (head == FACTORY_FAMILY or head.startswith(FACTORY_FAMILY)):
         return FACTORY_FAMILY
-    if head == BOARD_FAMILY or head.startswith("board"):
+    if BOARD_FAMILY and (head == BOARD_FAMILY or head.startswith("board")):
         return BOARD_FAMILY
     return head
 

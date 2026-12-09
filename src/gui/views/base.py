@@ -91,8 +91,15 @@ class PanelBase(QWidget):
         return worker
 
     def stop_worker(self) -> None:
-        """Interrupt every worker this panel started, wait for it, and never drop one."""
-        shutdown_threads(self.worker_slots.values())
+        """Interrupt every worker this panel started, wait for it, and never drop one.
+
+        A worker that refuses to come back is named in the console: the person closing
+        the window deserves to know which thread outlived the panel, not just that the
+        close was slow.
+        """
+        stuck = shutdown_threads(self.worker_slots.values())
+        if stuck:
+            self._say(f"a worker thread did not come back: {stuck}", "warn")
 
 
 __all__ = ["PanelBase"]

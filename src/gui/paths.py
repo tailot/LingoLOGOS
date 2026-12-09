@@ -145,11 +145,39 @@ class Workspace:
 
     @property
     def factory_dir(self) -> Path:
-        return self.artifacts_dir / "factory"
+        """Foundry and signoff subtree of the export, named by the profile."""
+        return self._dir("factory")
 
     @property
     def visualization_dir(self) -> Path:
-        return self.artifacts_dir / "visualization_board"
+        """Board and simulation subtree of the export, named by the profile."""
+        return self._dir("visualization_board")
+
+    @property
+    def system_board_dir(self) -> Path:
+        """Board wrapper directory the scan walks for board artifacts."""
+        return self._dir("system_board")
+
+    @property
+    def netlists_dir(self) -> Path:
+        """Netlist directory the scan walks for netlist artifacts."""
+        return self._dir("netlists")
+
+    @property
+    def gds_dir(self) -> Path:
+        return self._dir("gds_dir")
+
+    @property
+    def lef_dir(self) -> Path:
+        return self._dir("lef_dir")
+
+    @property
+    def def_dir(self) -> Path:
+        return self._dir("def_dir")
+
+    @property
+    def sdc_dir(self) -> Path:
+        return self._dir("sdc_dir")
 
     @property
     def asic_dir(self) -> Path:
@@ -166,7 +194,8 @@ class Workspace:
 
     @property
     def reports_dir(self) -> Path:
-        return self.factory_dir / "reports"
+        """Report directory the scan walks for report artifacts, named by the profile."""
+        return self._dir("reports_dir")
 
     @property
     def runtime_state_dir(self) -> Path:
@@ -217,15 +246,15 @@ class Workspace:
             found[role] += self._collect(directory, TOPOLOGY_SUFFIXES, role, depth=3)
 
         found["board"] += self._collect(
-            self.visualization_dir / "system_board", HDL_SUFFIXES, "board", depth=2
+            self.system_board_dir, HDL_SUFFIXES, "board", depth=2
         )
         found["netlist"] += self._collect(
-            self.visualization_dir / "netlists", (".v", ".nl"), "netlist", depth=2
+            self.netlists_dir, (".v", ".nl"), "netlist", depth=2
         )
-        found["gds"] += self._collect(self.factory_dir / "gds", (".gds",), "gds", depth=2)
-        found["lef"] += self._collect(self.factory_dir / "lef", (".lef",), "lef", depth=2)
-        found["def"] += self._collect(self.factory_dir / "def", (".def",), "def", depth=2)
-        found["sdc"] += self._collect(self.factory_dir / "sdc", (".sdc",), "sdc", depth=2)
+        found["gds"] += self._collect(self.gds_dir, (".gds",), "gds", depth=2)
+        found["lef"] += self._collect(self.lef_dir, (".lef",), "lef", depth=2)
+        found["def"] += self._collect(self.def_dir, (".def",), "def", depth=2)
+        found["sdc"] += self._collect(self.sdc_dir, (".sdc",), "sdc", depth=2)
         found["report"] += self._collect(
             self.reports_dir, (".rpt", ".json", ".xml"), "report", depth=2
         )
@@ -298,6 +327,19 @@ class Workspace:
     def of_role(self, role: str) -> List[Artifact]:
         return list(self.scan.get(role, []))
 
+    @staticmethod
+    def _modified_time(item: Artifact) -> float:
+        """Modification time of one artifact; a file the scan already lost ranks last.
+
+        The scan and this query run apart in time: an export rerun, a cleanup or a
+        manual delete can remove a file between the two, and ``stat`` of a vanished
+        path must not take the panel that asked for the newest file down.
+        """
+        try:
+            return item.path.stat().st_mtime
+        except OSError:
+            return 0.0
+
     def newest(self, role: str, name_hint: str = "") -> Optional[Artifact]:
         """Return the newest artifact of a role, optionally filtered by name part."""
         items = [
@@ -305,7 +347,7 @@ class Workspace:
         ]
         if not items:
             return None
-        return max(items, key=lambda a: a.path.stat().st_mtime)
+        return max(items, key=self._modified_time)
 
     def role_summary(self) -> List[List[str]]:
         """Rows for the artifact panel: role, count, newest path."""

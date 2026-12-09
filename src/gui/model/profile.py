@@ -33,7 +33,12 @@ PROFILE_FILE = "workbench.json"
 # profile file, which is the explicit way to declare a root.
 DEFAULT_ROOT_MARKERS: Tuple[str, ...] = ("pyproject.toml", "src")
 
-# Folder keys of the profile, all relative to the workspace root.
+# Folder keys of the profile, all relative to the workspace root. The subtree keys of
+# the export are profile data like any other folder: a workspace that lays its export
+# out differently points them at its own folders through ``workbench.json``, and the
+# workspace scan follows the profile instead of a folder name spelled in code. Like
+# ``rtl`` and ``sim`` above, each default spells its full path, so overriding one key
+# does not drag the keys under it along.
 DIRECTORY_KEYS: Tuple[str, ...] = (
     "config",
     "topologies",
@@ -44,6 +49,15 @@ DIRECTORY_KEYS: Tuple[str, ...] = (
     "sim",
     "runtime_state",
     "sources",
+    "factory",
+    "visualization_board",
+    "system_board",
+    "netlists",
+    "gds_dir",
+    "lef_dir",
+    "def_dir",
+    "sdc_dir",
+    "reports_dir",
 )
 
 DEFAULT_DIRECTORIES: Dict[str, str] = {
@@ -56,6 +70,15 @@ DEFAULT_DIRECTORIES: Dict[str, str] = {
     "sim": "asic_chip/sim",
     "runtime_state": "runtime_state",
     "sources": "src",
+    "factory": "export_artifacts/factory",
+    "visualization_board": "export_artifacts/visualization_board",
+    "system_board": "export_artifacts/visualization_board/system_board",
+    "netlists": "export_artifacts/visualization_board/netlists",
+    "gds_dir": "export_artifacts/factory/gds",
+    "lef_dir": "export_artifacts/factory/lef",
+    "def_dir": "export_artifacts/factory/def",
+    "sdc_dir": "export_artifacts/factory/sdc",
+    "reports_dir": "export_artifacts/factory/reports",
 }
 
 # How many rows of one payload file the workbench keeps in memory. The dataset panel

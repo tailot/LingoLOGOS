@@ -191,16 +191,24 @@ class SessionRunner(QObject):
             args=args,
             cwd=str(self._root),
             env={"PYTHONPATH": python_path_for(self._root)},
-            hint=f"python -m {load_profile(self._root).session_module} --config config/topology.json --json",
+            hint=f"python -m {load_profile(self._root).session_module} --json",
         )
         self._worker = CommandWorker(plan, self)
         self._worker.line_ready.connect(self._on_line)
         self._worker.ended.connect(self._on_ended)
         self._worker.started.connect(lambda text: self.text_arrived.emit(f"$ {text}", "info"))
+        # The reference is dropped before the object is deleted: after the first
+        # session ends, running, stop and wait_for_thread stay safe on a runner that
+        # no longer holds a worker Qt has freed.
+        self._worker.finished.connect(self._forget_worker)
         self._worker.finished.connect(self._worker.deleteLater)
         self._worker.start()
         self.state_changed.emit("running")
         return True
+
+    def _forget_worker(self) -> None:
+        """Clear the finished worker reference, so nothing queries a deleted object."""
+        self._worker = None
 
     def stop(self) -> None:
         if self._worker is not None:

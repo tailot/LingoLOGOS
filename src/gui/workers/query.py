@@ -13,9 +13,9 @@ the interface and the interface imports nothing of the tool.
 
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from typing import List, Optional
 
@@ -23,7 +23,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from gui.model.profile import load_profile
 
-from .runner import NO_WINDOW_FLAGS, ToolPlan, python_path_for
+from .runner import ToolPlan, python_path_for, start_plan_process, terminate_process
 
 
 def build_query_plan(
@@ -59,6 +59,13 @@ class QueryWorker(QThread):
         self._plan = plan
         self._timeout = max(1.0, float(timeout_seconds))
         self._process: Optional[subprocess.Popen] = None
+        # The process is assigned on the worker thread and read by stop on the
+        # interface thread, and a stop can land while the process is being started:
+        # the lock guards the hand over, and the flag lets the worker honour a stop
+        # that arrived before the process existed instead of asking the tool a
+        # question the caller already withdrew.
+        self._process_lock = threading.Lock()
+        self._stop_requested = False
 
     @property
     def plan(self) -> ToolPlan:
@@ -67,36 +74,35 @@ class QueryWorker(QThread):
     def run(self) -> None:  # noqa: D401 - QThread entry point
         plan = self._plan
         try:
-            environment = dict(os.environ)
-            environment.update(plan.env)
-            self._process = subprocess.Popen(
-                [plan.program, *plan.args],
-                cwd=plan.cwd or None,
-                env=environment,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                creationflags=NO_WINDOW_FLAGS,
-            )
+            process = start_plan_process(plan)
         except OSError as exc:
             self.failed.emit(f"cannot start {Path(plan.args[0]).name if plan.args else plan.program}: {exc}")
             return
+        with self._process_lock:
+            self._process = process
+            raced = self._stop_requested
+        if raced:
+            # A stop arrived while the process was starting: honour it now, so a
+            # withdrawn question never reaches the tool.
+            terminate_process(process)
+            self.failed.emit("the query was stopped before the tool answered")
+            return
         try:
-            output, _rest = self._process.communicate(timeout=self._timeout)
+            output, _rest = process.communicate(timeout=self._timeout)
         except subprocess.TimeoutExpired:
-            self.stop()
+            # Terminate now and arm the kill on a timer: the second drain below
+            # gets its five seconds, and a tool that ignores everything is killed
+            # without this thread ever waiting on it.
+            terminate_process(process)
             try:
-                self._process.communicate(timeout=5.0)
+                process.communicate(timeout=5.0)
             except (subprocess.TimeoutExpired, OSError):
-                self._process.kill()
+                pass
             self.failed.emit(
                 f"the tool did not answer within {int(self._timeout)} seconds and was stopped"
             )
             return
-        code = int(self._process.wait())
+        code = int(process.wait())
         text = (output or "").strip()
         if code != 0 and not text:
             self.failed.emit(f"the tool exited with code {code} and printed nothing")
@@ -105,12 +111,11 @@ class QueryWorker(QThread):
 
     def stop(self) -> None:
         """Ask the tool to stop; the wait in run reports the outcome."""
-        process = self._process
+        with self._process_lock:
+            self._stop_requested = True
+            process = self._process
         if process is not None and process.poll() is None:
-            try:
-                process.terminate()
-            except OSError:
-                pass
+            terminate_process(process)
 
 
 __all__ = ["QueryWorker", "build_query_plan"]
