@@ -295,7 +295,6 @@ def score_batch(
     model: EncoderDecoderModel,
     batch: Batch,
     allowed_matrix: torch.Tensor,
-    table: AllowedSetTable,
     autocast_dtype: Optional[torch.dtype] = None,
 ) -> Tuple[torch.Tensor, Dict[str, Any]]:
     """Teacher-forced loss and metrics of one batch.
@@ -344,7 +343,6 @@ def training_step(
     model: EncoderDecoderModel,
     batch: Batch,
     allowed_matrix: torch.Tensor,
-    table: AllowedSetTable,
     optimizer: torch.optim.Optimizer,
     scheduler: Any,
     gradient_clip: float,
@@ -353,7 +351,7 @@ def training_step(
     """One optimization step under the masked objective, returning its batch metrics."""
     model.train()
     optimizer.zero_grad(set_to_none=True)
-    loss, metrics = score_batch(model, batch, allowed_matrix, table, autocast_dtype)
+    loss, metrics = score_batch(model, batch, allowed_matrix, autocast_dtype)
     loss.backward()
     if gradient_clip:
         torch.nn.utils.clip_grad_norm_(model.parameters(), float(gradient_clip))

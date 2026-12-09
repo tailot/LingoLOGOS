@@ -383,12 +383,17 @@ def save_model(model: EncoderDecoderModel, path: str, metadata: Optional[Dict[st
     torch.save(payload, path)
 
 
+def _torch_load_payload(path: str) -> Any:
+    """torch.load with weights_only, for torch releases that may lack the switch."""
+    try:
+        return torch.load(path, map_location="cpu", weights_only=True)
+    except TypeError:  # torch releases without the weights_only switch
+        return torch.load(path, map_location="cpu")
+
+
 def load_model(path: str, device: Optional[str] = None) -> EncoderDecoderModel:
     """Read back an archive written by :func:`save_model` and refuse anything else."""
-    try:
-        payload = torch.load(path, map_location="cpu", weights_only=True)
-    except TypeError:  # torch releases without the weights_only switch
-        payload = torch.load(path, map_location="cpu")
+    payload = _torch_load_payload(path)
     if not isinstance(payload, dict) or payload.get("format") != FORMAT_NAME:
         raise ModelError("not a " + FORMAT_NAME + " archive: " + str(path))
     model = EncoderDecoderModel(
@@ -404,10 +409,7 @@ def load_model(path: str, device: Optional[str] = None) -> EncoderDecoderModel:
 
 def load_model_metadata(path: str) -> Dict[str, Any]:
     """Return the provenance block of an archive without rebuilding the model."""
-    try:
-        payload = torch.load(path, map_location="cpu", weights_only=True)
-    except TypeError:
-        payload = torch.load(path, map_location="cpu")
+    payload = _torch_load_payload(path)
     if not isinstance(payload, dict) or payload.get("format") != FORMAT_NAME:
         raise ModelError("not a " + FORMAT_NAME + " archive: " + str(path))
     metadata = dict(payload.get("metadata") or {})
@@ -452,9 +454,10 @@ def save_model_safetensors(
     tensor_save(model, str(destination), metadata=header)
     with safe_open(str(destination), framework="pt") as handle:
         stored = list(handle.keys())
-    declared = list(model.state_dict())
+    state = model.state_dict()
+    declared = list(state)
     distinct: Dict[Any, int] = {}
-    for tensor in model.state_dict().values():
+    for tensor in state.values():
         distinct[(int(tensor.data_ptr()), tuple(tensor.shape), tensor.dtype)] = int(tensor.numel())
     if len(stored) != len(distinct):
         raise ModelError(

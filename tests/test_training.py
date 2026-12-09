@@ -238,7 +238,7 @@ def test_the_masked_cross_entropy_matches_a_manual_computation(token_mask):
     matrix = table.matrix()
     model = tiny_model(token_mask, seed=4).eval()
     with torch.no_grad():
-        loss, metrics = score_batch(model, batch, matrix, table)
+        loss, metrics = score_batch(model, batch, matrix)
         logits = model(batch.input_ids, batch.input_mask, batch.decoder_input)
         scored = masked_logits(logits, matrix, batch.states)
         log_prob = F.log_softmax(scored, dim=-1)
@@ -261,7 +261,7 @@ def test_the_unmasked_argmax_is_counted_when_it_is_illegal(token_mask):
     for seed in (0, 1, 2, 3, 4):
         model = tiny_model(token_mask, seed=seed).eval()
         with torch.no_grad():
-            _, metrics = score_batch(model, batch, matrix, table)
+            _, metrics = score_batch(model, batch, matrix)
         counts.append(metrics["illegal_unmasked_argmax"])
     assert sum(counts) > 0
 
@@ -335,7 +335,7 @@ def test_the_loop_overfits_a_handful_of_pairs(token_mask):
         shuffled = [encoded[index] for index in order]
         for chunk in batch_of(shuffled, 4):
             batch = make_batch(chunk, token_mask, table, "cpu")
-            metrics.append(training_step(model, batch, matrix, table, optimizer, scheduler, 1.0, None))
+            metrics.append(training_step(model, batch, matrix, optimizer, scheduler, 1.0, None))
     summary = aggregate(metrics[-3:])
     assert summary["loss"] < 0.05
     assert summary["exact_sequence_accuracy"] == 1.0

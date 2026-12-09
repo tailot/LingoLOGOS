@@ -294,3 +294,43 @@ def test_token_mask_needs_the_whole_alphabet(mask):
 def test_the_space_token_must_be_atomic(token_mask):
     with pytest.raises(TokenizerError):
         TokenStreamMask(token_mask.mask, token_mask.tokenizer, space_token="_")
+
+
+def test_incremental_decoding_matches_a_full_replay(token_mask):
+    """
+    The cursor cache must not change a single answer: every allowed set along a
+    growing prefix has to equal the one a from-scratch replay computes, whether
+    the query walks the stream token by token, re-queries an old prefix, or
+    interleaves prefixes of different lengths.
+    """
+
+    def reference_ids(prefix):
+        # A fresh mask instance holds no cached cursor, so it replays the whole region.
+        fresh = TokenStreamMask(token_mask.mask, token_mask.tokenizer)
+        return fresh.allowed_next_ids(prefix)
+
+    for text in VALID:
+        ids = token_mask.encode_target(text.split())
+
+        # 1. Token by token growth: every step extends the remembered cursor.
+        for length in range(len(ids) + 1):
+            prefix = ids[:length]
+            assert token_mask.allowed_next_ids(prefix) == reference_ids(prefix), (text, length)
+
+        # 2. Re-querying an already walked prefix must be stable.
+        for length in (0, 1, 2, len(ids) // 2, len(ids) - 1, len(ids)):
+            prefix = ids[:length]
+            first = token_mask.allowed_next_ids(prefix)
+            second = token_mask.allowed_next_ids(prefix)
+            assert first == second == reference_ids(prefix), (text, length)
+
+        # 3. Interleaving: a shorter prefix queried in between must not corrupt
+        #    the cursor of a longer one.
+        long_prefix = ids[: len(ids) - 1]
+        before = token_mask.allowed_next_ids(long_prefix)
+        token_mask.allowed_next_ids(ids[:3])
+        after = token_mask.allowed_next_ids(long_prefix)
+        assert before == after == reference_ids(long_prefix), text
+
+    # The incremental path must actually have been taken during the walk.
+    assert token_mask._cursors, "no cursor was cached: the test never exercised the fast path"

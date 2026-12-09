@@ -31,6 +31,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import torch
 
+from .config import LEAF_SAMPLE_PROBABILITY, MAX_LEAF_LENGTH
 from .tokenizer import (
     EOS,
     PAD,
@@ -49,7 +50,8 @@ SQUARE_CLOSE = "]"
 BRACKETS: Tuple[str, ...] = (ROUND_OPEN, ROUND_CLOSE, SQUARE_OPEN, SQUARE_CLOSE)
 KIND_OPENERS: Tuple[str, ...] = (ROUND_OPEN, SQUARE_OPEN)
 
-MAX_LEAF_LENGTH = 3
+# MAX_LEAF_LENGTH comes from neuro_symbolic.config (shared with the rest of the
+# package); the re-export keeps ``masking.MAX_LEAF_LENGTH`` importable.
 
 
 class AlgebraMaskError(Exception):
@@ -384,7 +386,7 @@ class AlgebraMask:
 
     def sample_node(self, rng: random.Random, depth: int, allow_leaf: bool = True) -> Dict[str, Any]:
         """Draw one random tree inside a depth budget."""
-        if allow_leaf and (depth <= 1 or rng.random() < 0.4):
+        if allow_leaf and (depth <= 1 or rng.random() < LEAF_SAMPLE_PROBABILITY):
             return self.sample_leaf(rng)
         name = rng.choice(sorted(self.arities))
         children = [self.sample_node(rng, depth - 1) for _ in range(self.arities[name])]
@@ -459,6 +461,13 @@ class AlgebraMask:
 # ---------------------------------------------------------------------------
 # Token level view: the mask the training and decoding loops use
 # ---------------------------------------------------------------------------
+# Upper bound on the decoding cursors a mask remembers: one growing prefix per
+# decoded row, so the bound keeps the cache flat when many rows are decoded at
+# once. When it is reached the cache restarts; a missing cursor only costs one
+# full walk of the rule region.
+MAX_DECODE_CURSORS = 64
+
+
 class TokenStreamMask:
     """Same automaton seen through the ids of the learned tokenizer.
 
@@ -492,6 +501,18 @@ class TokenStreamMask:
             raise TokenizerError(
                 "algebra symbols missing from the vocabulary: " + ", ".join(sorted(missing)[:12])
             )
+        # Incremental decoding state. Step by step decoding asks for the allowed
+        # ids of one growing prefix after another; replaying the whole rule region
+        # at every step would be quadratic. The cursors below remember the
+        # automaton state of prefixes already walked, keyed by the identity of
+        # the sequence object and verified against its content, so a longer prefix
+        # steps the automaton over the appended tokens only. The stored sequence
+        # keeps the identity key alive; the cache is bounded, and a cursor whose
+        # prefix no longer matches is simply rebuilt by the full walk.
+        self._cursors: Dict[int, Tuple[Any, Tuple[int, ...], AlgebraState, int, bool]] = {}
+        self._symbol_id_to_token: Dict[int, str] = {
+            token_id: symbol for symbol, token_id in self.symbol_ids.items()
+        }
 
     def encode_target(self, symbols: Sequence[str], add_eos: bool = True) -> List[int]:
         """Ids of one rule region: start marker, spaced symbols, end marker."""
@@ -528,21 +549,93 @@ class TokenStreamMask:
             return {self.pad_id}
         if last == RULE_END:
             return {self.eos_id}
-        if self.region_start(prefix_ids) < 0:
+        start = self.region_start(prefix_ids)
+        if start < 0:
             # A prefix written outside the rule protocol: restart the protocol.
             return {self.rule_start_id}
+        incremental = self._incremental_ids(prefix_ids)
+        if incremental is not None:
+            return incremental
         region = self.region_ids(prefix_ids)
         if not region:
             # Nothing of the rule region has been written yet.
             state = self.mask.initial_state()
+            self._remember_cursor(prefix_ids, state, start, False)
             return self._ids_for_state(state)
         tokens = [self.tokenizer.token_of(token_id) for token_id in region]
-        if tokens[-1] == " ":
+        tail_is_space = tokens[-1] == " "
+        if tail_is_space:
             state = self.mask.replay([token for token in tokens if token != " "])
+            self._remember_cursor(prefix_ids, state, start, True)
             return self._ids_for_state(state)
         stream = [token for token in tokens if token != " "]
         state = self.mask.replay(stream)
+        self._remember_cursor(prefix_ids, state, start, False)
         if self.mask.is_complete(state):
+            return {self.rule_end_id}
+        return {self.space_id}
+
+    def _remember_cursor(
+        self,
+        prefix_ids: Sequence[int],
+        state: AlgebraState,
+        region_start: int,
+        tail_is_space: bool,
+    ) -> None:
+        """Store the automaton state of a walked prefix for the incremental path."""
+        if len(self._cursors) >= MAX_DECODE_CURSORS:
+            self._cursors.clear()
+        self._cursors[id(prefix_ids)] = (
+            prefix_ids,
+            tuple(prefix_ids),
+            state,
+            region_start,
+            tail_is_space,
+        )
+
+    def _incremental_ids(self, prefix_ids: Sequence[int]) -> Optional[Set[int]]:
+        """Allowed ids from a cached automaton state, or None when no cursor applies.
+
+        A cursor applies when the queried sequence extends, token for token, a
+        prefix this mask has already walked, and every appended token belongs to
+        the rule region (an algebra symbol or the separating space). Step by step
+        decoding then steps the automaton over the appended tokens only instead of
+        replaying the whole region; anything else falls back to the full walk, so
+        the answer is identical either way.
+        """
+        cursor = self._cursors.get(id(prefix_ids))
+        if cursor is None:
+            return None
+        reference, snapshot, state, region_start, tail_is_space = cursor
+        if reference is not prefix_ids:
+            # Defensive: the key must still denote the very sequence cached.
+            return None
+        cached_len = len(snapshot)
+        if len(prefix_ids) < cached_len or tuple(prefix_ids[:cached_len]) != snapshot:
+            return None
+        if len(prefix_ids) == cached_len:
+            # The same prefix again: branch on the cached tail information.
+            if region_start == cached_len - 1 or tail_is_space:
+                return self._ids_for_state(state)
+            if self.mask.is_complete(state):
+                return {self.rule_end_id}
+            return {self.space_id}
+        suffix = list(prefix_ids[cached_len:])
+        for token_id in suffix:
+            if token_id == self.space_id:
+                continue
+            symbol = self._symbol_id_to_token.get(token_id)
+            if symbol is None or symbol in (EOS, PAD, RULE_START, RULE_END):
+                return None
+        stepped = state.copy()
+        for token_id in suffix:
+            if token_id != self.space_id:
+                self.mask.step(stepped, self._symbol_id_to_token[token_id])
+        tail_is_space = self.tokenizer.token_of(prefix_ids[-1]) == " "
+        self._remember_cursor(prefix_ids, stepped, region_start, tail_is_space)
+        if tail_is_space:
+            return self._ids_for_state(stepped)
+        if self.mask.is_complete(stepped):
             return {self.rule_end_id}
         return {self.space_id}
 

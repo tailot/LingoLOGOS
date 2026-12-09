@@ -10,6 +10,7 @@ Two tests in particular are regression tests for bugs that were fixed:
 """
 
 import pytest
+import z3
 from neuro_symbolic.grammar import PCFGrammar, ProductionRule, Symbol
 from neuro_symbolic.reference import gold_dyck2_grammar, generate_negative_controls
 from neuro_symbolic.verification import (
@@ -17,6 +18,36 @@ from neuro_symbolic.verification import (
     counter_signature,
     is_well_bracketed,
 )
+
+# The real solver class, captured before any monkeypatch replaces it.
+_REAL_Z3_SOLVER = z3.Solver
+
+
+class _UnknownSolver:
+    """Stand-in for z3.Solver whose check() always answers UNKNOWN.
+
+    It forwards everything else to a real solver, so the code under test only
+    ever sees the solver as undecided, exactly like a timeout or a resource
+    limit would leave it.
+    """
+
+    def __init__(self) -> None:
+        self._inner = _REAL_Z3_SOLVER()
+
+    def add(self, *args) -> None:
+        self._inner.add(*args)
+
+    def push(self) -> None:
+        self._inner.push()
+
+    def pop(self) -> None:
+        self._inner.pop()
+
+    def check(self):
+        return z3.unknown
+
+    def model(self):
+        return self._inner.model()
 
 
 def build_grammar(nt, terminals, triples):
@@ -172,3 +203,27 @@ def test_certificate_unsound_when_nt_generates_incompatible_signatures():
     report = GrammarVerifier(grammar).verify_language_soundness(search_bound=4)
     assert report.status in ("SAT", "INCONCLUSIVE")
     assert report.sound is False
+
+
+# --------------------------------------------------------------------------- #
+# Regression test: a solver UNKNOWN must not be folded into a grammar diagnosis
+# --------------------------------------------------------------------------- #
+def test_solver_unknown_in_the_signature_premises_is_inconclusive(monkeypatch):
+    """A z3 UNKNOWN (timeout or resource limit) is not a grammar defect: the report
+    must stay INCONCLUSIVE with its own note instead of blaming the signature system."""
+    monkeypatch.setattr(z3, "Solver", _UnknownSolver)
+    report = GrammarVerifier(gold_dyck2_grammar()).verify_language_soundness(search_bound=5)
+    assert report.status == "INCONCLUSIVE", str(report)
+    assert report.sound is False
+    assert any("UNKNOWN" in note for note in report.notes), str(report.notes)
+    assert not any("non-functional signature" in note for note in report.notes), str(report.notes)
+
+
+def test_solver_unknown_in_the_premises_guard_is_unknown_not_inconsistent(monkeypatch):
+    """The anti-vacuity guard of the single string check answers UNKNOWN, not
+    INCONSISTENT_PREMISES, when the solver does not answer on the premises."""
+    monkeypatch.setattr(z3, "Solver", _UnknownSolver)
+    sound, status, model = GrammarVerifier.check_word_balance_z3(list("()"))
+    assert sound is False
+    assert status == "UNKNOWN"
+    assert model is None

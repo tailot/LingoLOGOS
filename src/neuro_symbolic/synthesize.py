@@ -22,7 +22,7 @@ import os
 import random
 import sys
 from pathlib import Path
-from typing import Dict, List
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 # Ensures the repository root and the src folder are on sys.path
 # (src/ layout: the package is importable both from the repo root and from src/)
@@ -33,6 +33,14 @@ for path_entry in (str(repo_root_path), str(repo_root_path / "src")):
 
 import torch  # noqa: E402
 
+from neuro_symbolic.config import (  # noqa: E402
+    DEFAULT_ENTROPY_PENALTY,
+    DEFAULT_LEARNING_RATE,
+    DEFAULT_TEMPERATURE_TAU,
+    DEFAULT_WEIGHT_DECAY,
+    NEGATIVE_CONTROL_GATE_THRESHOLD,
+    VOCAB,
+)
 from neuro_symbolic.grammar import PCFGrammar  # noqa: E402
 from neuro_symbolic.parser import DifferentiableCYKParser  # noqa: E402
 from neuro_symbolic.reference import (  # noqa: E402
@@ -42,9 +50,7 @@ from neuro_symbolic.reference import (  # noqa: E402
     gold_rule_f1,
 )
 from neuro_symbolic.trainer import DyckDataset, GrammarTrainer  # noqa: E402
-from neuro_symbolic.verification import GrammarVerifier  # noqa: E402
-
-VOCAB = ["(", ")", "[", "]"]
+from neuro_symbolic.verification import GrammarVerifier, SoundnessReport  # noqa: E402
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -63,11 +69,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--test-fraction", type=float, default=0.25)
     parser.add_argument("--epochs", type=int, default=60)
     parser.add_argument("--batch-size", type=int, default=8)
-    parser.add_argument("--lr", type=float, default=1.0e-2)
+    parser.add_argument("--lr", type=float, default=DEFAULT_LEARNING_RATE)
     parser.add_argument(
         "--tau",
         type=float,
-        default=0.5,
+        default=DEFAULT_TEMPERATURE_TAU,
         help="final temperature (also used for the grammar extraction)",
     )
     parser.add_argument(
@@ -76,8 +82,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=1.0,
         help="initial temperature: linear annealing tau-start -> tau during training",
     )
-    parser.add_argument("--entropy-penalty", type=float, default=0.5)
-    parser.add_argument("--weight-decay", type=float, default=1.0e-4)
+    parser.add_argument("--entropy-penalty", type=float, default=DEFAULT_ENTROPY_PENALTY)
+    parser.add_argument("--weight-decay", type=float, default=DEFAULT_WEIGHT_DECAY)
     parser.add_argument("--prune", type=float, default=0.01, help="tau threshold for rule pruning")
     parser.add_argument("--search-bound", type=int, default=6, help="counterexample search bound")
     parser.add_argument(
@@ -90,38 +96,55 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: List[str] | None = None) -> int:
-    args = build_arg_parser().parse_args(argv)
+class GateResults(NamedTuple):
+    """Raw outcomes of the acceptance gates, kept for the machine readable summary."""
 
-    seed = args.seed
-    random.seed(seed)
-    torch.manual_seed(seed)
+    lark_ok: bool
+    lark_err: Optional[str]
+    pcfg_ok: bool
+    masses: Dict[str, float]
+    coverage: float
+    failed: List[str]
+    negatives: List[str]
+    rejection: float
+    accepted_wrong: List[str]
+    precision: float
+    recall: float
+    f1: float
+    f1_details: Any
+    report: SoundnessReport
 
+
+def _resolve_artifacts_dir(args: argparse.Namespace) -> Path:
+    """Absolute output folder, created unless the run is report only."""
     artifacts_dir = Path(args.artifacts_dir)
     if not artifacts_dir.is_absolute():
         artifacts_dir = repo_root_path / artifacts_dir
     if not args.list_only:
         os.makedirs(artifacts_dir, exist_ok=True)
+    return artifacts_dir
 
-    num_nt = args.num_nt
-    vocab_size = len(VOCAB)
 
-    # Non-terminal names are only labels: they carry no semantic meaning.
-    # With the 'prior' initialization we use the gold names, with 'random' neutral names.
-    if args.init == "prior" and num_nt == len(GOLD_NON_TERMINALS):
-        nt_labels = list(GOLD_NON_TERMINALS)
-    else:
-        nt_labels = ["S"] + [f"NT_{i}" for i in range(1, num_nt)]
+def _non_terminal_labels(args: argparse.Namespace) -> List[str]:
+    """Non-terminal names are only labels: they carry no semantic meaning.
 
-    print(f"Initializing DifferentiableCYKParser (K={num_nt}, |V|={vocab_size})...")
+    With the 'prior' initialization we use the gold names, with 'random' neutral names.
+    """
+    if args.init == "prior" and args.num_nt == len(GOLD_NON_TERMINALS):
+        return list(GOLD_NON_TERMINALS)
+    return ["S"] + [f"NT_{i}" for i in range(1, args.num_nt)]
+
+
+def _initialize_parser(args: argparse.Namespace, nt_labels: List[str]) -> DifferentiableCYKParser:
+    """Build the parser and apply the requested initialization."""
+    print(f"Initializing DifferentiableCYKParser (K={args.num_nt}, |V|={len(VOCAB)})...")
     parser = DifferentiableCYKParser(
-        num_non_terminals=num_nt,
-        vocab_size=vocab_size,
+        num_non_terminals=args.num_nt,
+        vocab_size=len(VOCAB),
         temperature=args.tau,
     )
-
     with torch.no_grad():
-        if args.init == "prior" and num_nt == len(GOLD_NON_TERMINALS):
+        if args.init == "prior" and args.num_nt == len(GOLD_NON_TERMINALS):
             print("Initialization: structured prior on the gold Dyck-2 CNF")
             apply_gold_prior(parser, nt_labels)
         else:
@@ -129,7 +152,13 @@ def main(argv: List[str] | None = None) -> int:
             parser.rule_logits.data.normal_(0.0, 0.5)
             parser.term_logits.data.normal_(0.0, 0.5)
             parser.family_logits.data.zero_()
+    return parser
 
+
+def _prepare_dataset(
+    args: argparse.Namespace, seed: int
+) -> Tuple[DyckDataset, DyckDataset, DyckDataset]:
+    """Generate the synthetic Dyck-2 corpus and split it into train and test."""
     print("Generating the synthetic Dyck-2 dataset...")
     dataset = DyckDataset.generate_dyck2(
         num_samples=args.num_samples,
@@ -141,7 +170,16 @@ def main(argv: List[str] | None = None) -> int:
     print(
         f"Dataset: {len(dataset)} unique sentences -> train {len(train_set)} / test {len(test_set)}"
     )
+    return dataset, train_set, test_set
 
+
+def _train_model(
+    args: argparse.Namespace,
+    parser: DifferentiableCYKParser,
+    train_set: DyckDataset,
+    test_set: DyckDataset,
+) -> Tuple[Dict[str, float], Dict[str, float]]:
+    """Train with linear temperature annealing; returns the final train/test metrics."""
     trainer = GrammarTrainer(
         parser=parser,
         learning_rate=args.lr,
@@ -176,8 +214,15 @@ def main(argv: List[str] | None = None) -> int:
     metrics_test = trainer.evaluate(test_set)
     print("Model metrics train:", metrics_train)
     print("Model metrics test :", metrics_test)
+    return metrics_train, metrics_test
 
-    # 1. Extraction of the discrete grammar (pruning + renormalization per LHS)
+
+def _extract_grammar(
+    args: argparse.Namespace,
+    parser: DifferentiableCYKParser,
+    nt_labels: List[str],
+) -> PCFGrammar:
+    """1. Extraction of the discrete grammar (pruning + renormalization per LHS)."""
     grammar = PCFGrammar.from_model(
         parser,
         nt_labels=nt_labels,
@@ -191,8 +236,20 @@ def main(argv: List[str] | None = None) -> int:
         f"Extracted grammar: {len(grammar.rules)} rules "
         f"(non-terminals used: {len(grammar.non_terminals)})"
     )
+    return grammar
 
-    # 2. Formal verification and quality metrics of the induced language
+
+def _run_verification_gates(
+    args: argparse.Namespace,
+    grammar: PCFGrammar,
+    corpus_strings: List[str],
+    seed: int,
+) -> GateResults:
+    """2. Formal verification and quality metrics of the induced language.
+
+    Prints every gate line exactly as the acceptance protocol requires and returns
+    the raw outcomes for the machine readable summary.
+    """
     verifier = GrammarVerifier(grammar)
 
     lark_ok, lark_err = verifier.verify_lark_compilation()
@@ -201,7 +258,6 @@ def main(argv: List[str] | None = None) -> int:
     pcfg_ok, masses = verifier.verify_pcfg_distribution()
     print(f"G1b valid PCFG (mass per LHS): {'PASS' if pcfg_ok else 'FAIL'} -> {masses}")
 
-    corpus_strings = dataset.as_strings()
     coverage, failed = verifier.verify_corpus_coverage(corpus_strings)
     print(
         f"G2 corpus coverage: {coverage * 100:.2f}% (target 100%)"
@@ -226,11 +282,42 @@ def main(argv: List[str] | None = None) -> int:
     if report.derivation:
         print(f"   counterexample tree: {json.dumps(report.derivation)[:400]}")
 
-    summary: Dict[str, object] = {
+    return GateResults(
+        lark_ok=lark_ok,
+        lark_err=lark_err,
+        pcfg_ok=pcfg_ok,
+        masses=masses,
+        coverage=coverage,
+        failed=failed,
+        negatives=negatives,
+        rejection=rejection,
+        accepted_wrong=accepted_wrong,
+        precision=precision,
+        recall=recall,
+        f1=f1,
+        f1_details=f1_details,
+        report=report,
+    )
+
+
+def _build_summary(
+    args: argparse.Namespace,
+    seed: int,
+    dataset: DyckDataset,
+    train_set: DyckDataset,
+    test_set: DyckDataset,
+    nt_labels: List[str],
+    metrics_train: Dict[str, float],
+    metrics_test: Dict[str, float],
+    grammar: PCFGrammar,
+    gates: GateResults,
+) -> Dict[str, Any]:
+    """The machine readable report: configuration, metrics, grammar, language, soundness, gates."""
+    return {
         "config": {
             "seed": seed,
             "init": args.init,
-            "num_nt": num_nt,
+            "num_nt": args.num_nt,
             "vocab": VOCAB,
             "nt_labels": nt_labels,
             "epochs": args.epochs,
@@ -255,69 +342,77 @@ def main(argv: List[str] | None = None) -> int:
             "num_binary_rules": sum(1 for r in grammar.rules if len(r.rhs) == 2),
             "num_terminal_rules": sum(1 for r in grammar.rules if len(r.rhs) == 1),
             "non_terminals": grammar.non_terminals,
-            "valid_pcfg": pcfg_ok,
-            "lhs_masses": masses,
-            "lark_compiles": lark_ok,
+            "valid_pcfg": gates.pcfg_ok,
+            "lhs_masses": gates.masses,
+            "lark_compiles": gates.lark_ok,
         },
         "language": {
-            "corpus_coverage": coverage,
-            "corpus_failures": failed,
-            "negative_controls": len(negatives),
-            "negative_rejection_rate": rejection,
-            "negatives_wrongly_accepted": accepted_wrong,
-            "gold_rule_precision": precision,
-            "gold_rule_recall": recall,
-            "gold_rule_f1": f1,
-            "gold_rule_details": f1_details,
+            "corpus_coverage": gates.coverage,
+            "corpus_failures": gates.failed,
+            "negative_controls": len(gates.negatives),
+            "negative_rejection_rate": gates.rejection,
+            "negatives_wrongly_accepted": gates.accepted_wrong,
+            "gold_rule_precision": gates.precision,
+            "gold_rule_recall": gates.recall,
+            "gold_rule_f1": gates.f1,
+            "gold_rule_details": gates.f1_details,
         },
         "soundness": {
-            "status": report.status,
-            "sound": report.sound,
-            "certificate": {k: list(v) for k, v in report.certificate.items()},
-            "counterexample": report.counterexample,
-            "derivation": report.derivation,
-            "search_bound": report.search_bound,
-            "notes": report.notes,
+            "status": gates.report.status,
+            "sound": gates.report.sound,
+            "certificate": {k: list(v) for k, v in gates.report.certificate.items()},
+            "counterexample": gates.report.counterexample,
+            "derivation": gates.report.derivation,
+            "search_bound": gates.report.search_bound,
+            "notes": gates.report.notes,
         },
         "gates": {
-            "G1_grammar_valid": bool(lark_ok and pcfg_ok),
-            "G2_corpus_coverage_100": bool(coverage >= 1.0),
-            "G3_negative_controls_rejected": bool(rejection >= 0.999),
-            "G4_z3_unsat_certificate": bool(report.sound and report.status == "UNSAT"),
+            "G1_grammar_valid": bool(gates.lark_ok and gates.pcfg_ok),
+            "G2_corpus_coverage_100": bool(gates.coverage >= 1.0),
+            "G3_negative_controls_rejected": bool(
+                gates.rejection >= NEGATIVE_CONTROL_GATE_THRESHOLD
+            ),
+            "G4_z3_unsat_certificate": bool(gates.report.sound and gates.report.status == "UNSAT"),
         },
     }
 
-    if args.list_only:
-        print(json.dumps(summary, indent=2, ensure_ascii=False))
-        print("Mode --list-only: no artifact written.")
-    else:
-        # 3. Export of the artifacts
-        weights_path = artifacts_dir / "grammar_weights.pt"
-        torch.save(
-            {
-                "model_state_dict": parser.state_dict(),
-                "rule_logits": parser.rule_logits.detach().cpu(),
-                "term_logits": parser.term_logits.detach().cpu(),
-                "family_logits": parser.family_logits.detach().cpu(),
-                "metadata": summary["config"],
-            },
-            weights_path,
-        )
-        print(f"Weights saved in {weights_path}")
 
-        json_path = artifacts_dir / "grammar.json"
-        yaml_path = artifacts_dir / "grammar.yaml"
-        gf_path = artifacts_dir / "DynamicGrammarIta.gf"
-        metrics_path = artifacts_dir / "metrics.json"
+def _export_artifacts(
+    artifacts_dir: Path,
+    parser: DifferentiableCYKParser,
+    grammar: PCFGrammar,
+    summary: Dict[str, Any],
+) -> None:
+    """3. Export of the artifacts: weights, grammar in its three formats, metrics report."""
+    weights_path = artifacts_dir / "grammar_weights.pt"
+    torch.save(
+        {
+            "model_state_dict": parser.state_dict(),
+            "rule_logits": parser.rule_logits.detach().cpu(),
+            "term_logits": parser.term_logits.detach().cpu(),
+            "family_logits": parser.family_logits.detach().cpu(),
+            "metadata": summary["config"],
+        },
+        weights_path,
+    )
+    print(f"Weights saved in {weights_path}")
 
-        grammar.to_json(str(json_path))
-        grammar.to_yaml(str(yaml_path))
-        grammar.to_gf("DynamicGrammarIta", str(gf_path))
-        metrics_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
+    json_path = artifacts_dir / "grammar.json"
+    yaml_path = artifacts_dir / "grammar.yaml"
+    gf_path = artifacts_dir / "DynamicGrammarIta.gf"
+    metrics_path = artifacts_dir / "metrics.json"
 
-        print(f"Grammar exported to {json_path}, {yaml_path}, {gf_path}")
-        print(f"Metrics + verification report in {metrics_path}")
+    grammar.to_json(str(json_path))
+    grammar.to_yaml(str(yaml_path))
+    grammar.to_gf("DynamicGrammarIta", str(gf_path))
+    metrics_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
 
+    print(f"Grammar exported to {json_path}, {yaml_path}, {gf_path}")
+    print(f"Metrics + verification report in {metrics_path}")
+
+
+def _announce_verdict(summary: Dict[str, Any], args: argparse.Namespace) -> int:
+    """Print the gate table and the final verdict; returns the process exit code."""
     gates = summary["gates"]
     all_ok = all(gates.values())
     print("Final gates:", json.dumps(gates, indent=2))
@@ -325,6 +420,42 @@ def main(argv: List[str] | None = None) -> int:
     if not all_ok and not args.lenient:
         return 1
     return 0
+
+
+def main(argv: List[str] | None = None) -> int:
+    args = build_arg_parser().parse_args(argv)
+
+    seed = args.seed
+    random.seed(seed)
+    torch.manual_seed(seed)
+
+    artifacts_dir = _resolve_artifacts_dir(args)
+    nt_labels = _non_terminal_labels(args)
+    parser = _initialize_parser(args, nt_labels)
+    dataset, train_set, test_set = _prepare_dataset(args, seed)
+    metrics_train, metrics_test = _train_model(args, parser, train_set, test_set)
+    grammar = _extract_grammar(args, parser, nt_labels)
+    gates = _run_verification_gates(args, grammar, dataset.as_strings(), seed)
+    summary = _build_summary(
+        args,
+        seed,
+        dataset,
+        train_set,
+        test_set,
+        nt_labels,
+        metrics_train,
+        metrics_test,
+        grammar,
+        gates,
+    )
+
+    if args.list_only:
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+        print("Mode --list-only: no artifact written.")
+    else:
+        _export_artifacts(artifacts_dir, parser, grammar, summary)
+
+    return _announce_verdict(summary, args)
 
 
 if __name__ == "__main__":

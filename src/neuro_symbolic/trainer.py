@@ -4,6 +4,13 @@ from typing import List, Tuple, Dict, Optional
 import torch
 from torch.utils.data import Dataset
 
+from .config import (
+    DEFAULT_ENTROPY_PENALTY,
+    DEFAULT_LEARNING_RATE,
+    DEFAULT_TEMPERATURE_TAU,
+    DEFAULT_WEIGHT_DECAY,
+    VOCAB,
+)
 from .parser import DifferentiableCYKParser, UNPARSABLE_FLOOR
 
 
@@ -13,7 +20,9 @@ class DyckDataset(Dataset):
     Vocabulary: 0: '(', 1: ')', 2: '[', 3: ']'
     """
 
-    VOCAB = ["(", ")", "[", "]"]
+    # The terminal alphabet is shared through neuro_symbolic.config so that the
+    # trainer and the synthesis command line can never drift apart.
+    VOCAB = VOCAB
     VOCAB_MAP = {"(": 0, ")": 1, "[": 2, "]": 3}
 
     def __init__(self, samples: List[List[int]]):
@@ -97,10 +106,10 @@ class GrammarTrainer:
     def __init__(
         self,
         parser: DifferentiableCYKParser,
-        learning_rate: float = 3.5e-3,
-        temperature_tau: float = 0.75,
-        entropy_penalty: float = 0.05,
-        weight_decay: float = 1e-4,
+        learning_rate: float = DEFAULT_LEARNING_RATE,
+        temperature_tau: float = DEFAULT_TEMPERATURE_TAU,
+        entropy_penalty: float = DEFAULT_ENTROPY_PENALTY,
+        weight_decay: float = DEFAULT_WEIGHT_DECAY,
         max_grad_norm: Optional[float] = 1.0,
     ):
         self.parser = parser

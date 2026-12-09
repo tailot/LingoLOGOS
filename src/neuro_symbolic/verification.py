@@ -297,7 +297,8 @@ class GrammarVerifier:
                     notes=[f"production not in CNF: {rule.to_string()}"],
                 )
 
-        if solver.check() != z3.sat:
+        premise_verdict = solver.check()
+        if premise_verdict == z3.unsat:
             return SoundnessReport(
                 STATUS_INCONCLUSIVE,
                 False,
@@ -306,6 +307,15 @@ class GrammarVerifier:
                     "non-functional signature: at least one non-terminal generates strings with "
                     "incompatible counter signatures (grammar too permissive)",
                 ],
+            )
+        if premise_verdict != z3.sat:
+            # z3.unknown (timeout or resource limit) is not a grammar defect: it must be
+            # reported as such instead of being folded into the signature diagnosis.
+            return SoundnessReport(
+                STATUS_INCONCLUSIVE,
+                False,
+                search_bound=search_bound,
+                notes=["solver UNKNOWN while checking the signature premises"],
             )
 
         def read_model(mapping: Dict[str, Any]) -> Dict[str, Tuple[int, int, int, int]]:
@@ -371,7 +381,8 @@ class GrammarVerifier:
         the premises, P would become inconsistent for every malformed string and P AND NOT G
         would be UNSAT for anything at all (a vacuous check).
         Outcomes: "VALID" (UNSAT on P AND NOT G), "INVALID" (SAT, with a model),
-        "INCONSISTENT_PREMISES" (incoherent P: no conclusion allowed).
+        "INCONSISTENT_PREMISES" (incoherent P: no conclusion allowed), "UNKNOWN"
+        (the solver did not answer, either for the premises or for the thesis).
         """
         n = len(tokens)
         solver = z3.Solver()
@@ -387,8 +398,12 @@ class GrammarVerifier:
             )
 
         # Anti-vacuity guard: the premises must be coherent
-        if solver.check() != z3.sat:
+        premise_verdict = solver.check()
+        if premise_verdict == z3.unsat:
             return False, "INCONSISTENT_PREMISES", None
+        if premise_verdict != z3.sat:
+            # z3.unknown (timeout or resource limit) is not a diagnosis: report it as such.
+            return False, "UNKNOWN", None
 
         thesis_parts = [round_vars[n] == 0, square_vars[n] == 0]
         thesis_parts.extend(round_vars[i] >= 0 for i in range(1, n + 1))
