@@ -1534,6 +1534,10 @@ the `/ask` output, not in the verdict.
 temporary folder, and the slow golden test checks the real bundle: the in-process ask and the bundled
 subprocess ask return the same `status`, `assurance`, `answer_text` and `problem` for the same sentence.
 
+The contract a new standalone bundle must satisfy to be discovered by this bridge: the package layout, the
+adapter table, the verdict shape and the verification checklist are specified in section 10, the author
+guide for a genesis-like dataset.
+
 ---
 
 ## 8. Desktop Workbench (`src/gui`)
@@ -1911,4 +1915,99 @@ invariants on seeded random objects as well as on the shipped sentences: max flo
 the certificate on random lattices and its failure on a broken one, the Hermite form as a lattice
 invariant, the congruence identity and the elimination rank against the minor rank on random symmetric
 forms, and the corpus rows against gold recomputed independently by the exact engine.
+
+---
+
+## 10. Creating a Standalone Dataset with a Gateway (the Genesis Pattern)
+
+This section is the author guide for a new standalone dataset under `datasets/` that must behave like `datasets/genesis`: a folder that carries its own `topology.json`, its own gateway bundle package, and that the `lllayer` REPL can serve with routing and `/ask` (sections 7.9 and 7.10). Read it before creating any new topology or bundle: the contract below is what makes a bundle discoverable without a single name hardcoded in `src/`.
+
+### 10.1 The two artifacts
+
+A standalone gateway dataset is exactly two artifacts wired together:
+
+1. **`topology.json`** in the dataset folder. It declares the instances of the session; the bridge reads the first `instances[].executable` and resolves it (section 10.3). Genesis declares ten instances that all point at `datasets/genesis/agents/gateway_agent`, plus a `routingMatrix`: the routing part serves the orchestrated session, the executable part serves the discovery.
+2. **The gateway package**: a Python package that lives directly inside the dataset folder (or an ancestor of it, within four hops) and carries the capability contract of section 10.2. Genesis ships it as `datasets/genesis/lingologos_gateway/`.
+
+### 10.2 The capability contract
+
+Discovery probes dotted attributes and nothing else. The contract is the tuple the bridge module `src/lingologos_orchestrator/gateway_bridge.py` names `GATEWAY_CAPABILITY`:
+
+| Attribute | What it must be | What the bridge does with it |
+|---|---|---|
+| `pipeline.run` | callable | `GatewayBridge.run()` calls it for one full session in this process |
+| `agents.run_step` | callable | one node step of the pipeline; the in-process session drives the nodes through it |
+| `bridge.ask` | callable | the bundled subprocess ask; the wrapper replaces it for the session and restores it on `close()` |
+| `bridge.verdict_of` | callable | maps an engine outcome to the verdict shape; the bridge calls it with `code = None` for in-process outcomes |
+| `bridge.ADAPTERS` | mapping | the adapter table of section 10.4 |
+
+A package that carries the whole contract is the gateway of the topology; a package that carries part of it is not a gateway and discovery walks on. There is no registry, no config file and no name list: capability is the only registration mechanism.
+
+### 10.3 How discovery finds the package
+
+So an author can satisfy the contract, here is exactly what the walk does (`discover_gateway` in the bridge module):
+
+1. The first `instances[].executable` of the topology is resolved against the folder of the topology, then every folder above it, then the working directory (`_resolve_folder`); a relative executable that resolves nowhere is walked from anyway, so the refusal is honest rather than a crash.
+2. From that folder the walk looks at every folder up to `MAX_ROOT_HOPS = 4` levels above: a probe, not a crawl.
+3. At each folder, every package that lives directly inside it (a directory with an `__init__.py`) is probed against the contract; the folder is made importable before the probe.
+4. The first package that carries the whole contract is the gateway. When none does, `GatewayBridgeError` names the folder it walked up from and `/ask` refuses honestly.
+
+Layout consequence: put the gateway package in the topology folder itself (as genesis does, one level above `agents/`), or in an ancestor folder within four hops of the executable.
+
+### 10.4 The required layout and the exact signatures
+
+Genesis is the reference implementation. A new bundle must expose these names with compatible signatures:
+
+```
+datasets/<name>/
+  topology.json
+  agents/<agent program>          the executable the topology declares
+  <pkg>/
+    __init__.py
+    pipeline.py    def run(question: str, lang: str = "it", path: str = "direct", ...) -> Dict
+    agents.py      def run_step(role: str, incoming: Dict, node_id: str) -> Dict
+    bridge.py      ADAPTERS, ask(...), verdict_of(...)
+```
+
+- `pipeline.run(question, lang="it", path="direct", ...)` runs one full gateway session in this process and returns the outcome dict. The bridge `run()` calls exactly this.
+- `agents.run_step(role, incoming, node_id)` runs one node of the pipeline on one envelope; the in-process session drives the nodes through it.
+- `bridge.ADAPTERS` maps `domain -> path -> {"cwd": <folder relative to the repository root>, "argv": [<program>, ...]}`. Genesis declares four domains (`math`, `physics`, `structures`, `geometry`), each with a `direct` and a `stratum` path. Two rules of the table matter to the inline dispatcher: an `argv` that carries `--in-process` flags the cheap path of the adapter, so the adapter tool is tried first inline; without the flag the folder package is the quieter way and the tool is the second chance.
+- `bridge.ask(domain, path, sentence, lang="it", timeout=None)` is the bundled subprocess ask. It is the honest fallback: it must keep working exactly as the bundle ships it, because the inline wrapper restores it whenever no in-process way can serve.
+- `bridge.verdict_of(outcome, domain, path, code, seconds)` is the only function of the bundle that knows what a key of another bundle is called. It must accept `code = None`: that is how an in-process outcome (no program ran) is mapped into the same verdict shape as a subprocess one.
+
+### 10.5 The verdict shape
+
+Every verdict the bridge shows carries the same keys, whatever served it: `domain`, `path`, `status`, `assurance`, `answer`, `answer_text`, `problem`, `reasons`, `states`, `detected`, `exit`, `seconds`, `note`, `stratum_state`, `ceiling`. The status vocabulary is the bundle `STATUS_WORDS`. An in-process outcome becomes a verdict only when it carries the direct shape: a `final` dict with a `status` key. That shape guard is what keeps a foreign bundle output from ever masquerading as a verdict; anything else is rejected with a declared reason and the subprocess ask runs.
+
+### 10.6 Making the engines answer in-process
+
+The `/ask` bridge answers without launching a process when the adapter folder offers an in-process way. To make a new engine inline-friendly, give its `cwd` folder either:
+
+- a package with a callable `pipeline.run(sentence, ...)` returning the outcome dict, or
+- a tool script (the first `argv` entry) with a callable `solve(...)`; the bridge passes `in_process=True` and `lang` when the signature has those parameters.
+
+The dispatcher tries the candidates in the order the argv suggests, caches the first that resolves, and disables a candidate for the session with a declared reason when it raises, returns a non-dict or a foreign shape. The `stratum` path is never inlined. An inline call has no timeout, because there is no program to kill; the trade-off is stated in section 7.10.
+
+### 10.7 The hard rules
+
+1. **No hardcoded names**: nothing in `src/` may name the new dataset, its package or its domains, not even in a registry or a config file. Discovery by capability is the only mechanism, and it is what keeps the orchestrator bundle-agnostic.
+2. **One direction of dependency**: the project may import from a dataset, lazily, at call time; `src/` never writes to `datasets/`, and a dataset never imports the orchestrator.
+3. **The fallback is honest**: when no in-process way can serve, the bundled subprocess ask runs unchanged and the fallback is declared on stderr, never hidden.
+4. **Language and hygiene**: all prose in English (AGENTS.md section 2), ASCII only in Python sources, zero committed bytecode, and the data provenance rule of AGENTS.md section 6 for any corpus or lexicon the new bundle ships.
+
+### 10.8 The verification checklist
+
+Before a new standalone bundle is committed:
+
+1. **Live `/ask`**: start the REPL with `--topology-config` pointing at the new `topology.json`, ask one sentence of the target domain, and check the report: the gateway must be found by capability, the report must name the package and the way that served, and the verdict must carry the shape of section 10.5.
+2. **Fake bundle tests**: mirror `tests/test_gateway_bridge.py`: build the bundle in a temporary folder and cover discovery by capability, the shape guard, the subprocess fallback and the stratum bypass, with no engine installed.
+3. **Golden equivalence** (slow): on the real bundle, the in-process ask and the bundled subprocess ask must return the same `status`, `assurance`, `answer_text` and `problem` for the same sentence.
+4. **Full suite**: `pytest tests/` green before the commit, per AGENTS.md section 4.
+
+### 10.9 References
+
+- Sections 7.9 and 7.10: the REPL command and the bridge internals.
+- `src/lingologos_orchestrator/gateway_bridge.py`: the discovery, the dispatcher, the shape guard, the fallback.
+- `tests/test_gateway_bridge.py`: the fake-bundle pattern this section asks a new bundle to mirror.
+- `datasets/genesis/`: the reference implementation: `topology.json`, `lingologos_gateway/`, `SPECIFICATION.md` and its own test suite.
 
