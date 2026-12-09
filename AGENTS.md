@@ -78,7 +78,7 @@ The desktop workbench under `src/gui/` is a closed package. The AI agent **MUST 
 4. **No reverse dependency**: modules of the project outside `src/gui/` must never import `gui`, and the GUI toolkit must stay in the optional `[gui]` extra of `pyproject.toml` (with `PyQt6` carrying the same limit in `requirements.txt`).
 5. **Nothing remote**: no web toolkit, no embedded browser, no CDN, no remote font, icon or asset, no network call inside the interface. The style sheet, the fonts and the icons are local.
 
-`tests/test_workbench_isolation.py` and `tests/test_workbench_offline_guard.py` enforce all of it from the syntax trees; section 16 of `doc/TECHNICAL_DOCUMENTATION.md` states the same rule as part of the design.
+`tests/test_workbench_isolation.py` and `tests/test_workbench_offline_guard.py` enforce all of it from the syntax trees; section 8 of `doc/TECHNICAL_DOCUMENTATION.md` states the same rule as part of the design.
 
 ---
 

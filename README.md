@@ -57,7 +57,7 @@ The system integrates continuous representation learning via gradient descent wi
 2. **Differentiable CYK Engine**: Implements the Cocke-Younger-Kasami algorithm in differentiable form using soft semiring operations (`LogSumExp`), enabling backpropagation of gradients through the parsing chart.
 3. **Symbolic Extraction Layer**: Discretizes the weighted rule transition matrix via probability pruning (threshold $\tau = 0.01$) to produce a rigid formal grammar in Chomsky Normal Form (CNF).
 4. **Formal Verification Loop**: Checks the PCFG distribution invariant, compiles the extracted grammar as a Lark (Earley) grammar, proves 100% corpus yield coverage with a discrete CYK, measures rejection of **negative controls**, and proves or refutes the language inclusion $L(G) \subseteq \mathrm{Dyck}\text{-}2$ with the **Z3 SMT solver**.
-5. **Desktop Workbench (optional layer, section 16 of the technical documentation)**: a PyQt6 workbench over the whole stack in `src/gui/`, with a generic node graph, the Lllayer stream, a filesystem derived board viewer, a payload manager and a SystemVerilog analyzer. It is a closed package: no engine module imports it, it imports nothing from the engine at all, not even inside a function, and it loads no web resource. The folders and commands of the host project that it uses are declared by a workspace profile, optionally overridden by a `workbench.json` at the workspace root.
+5. **Desktop Workbench (optional layer, section 8 of the technical documentation)**: a PyQt6 workbench over the whole stack in `src/gui/`, with a generic node graph, the Lllayer stream, a filesystem derived board viewer, a payload manager and a SystemVerilog analyzer. It is a closed package: no engine module imports it, it imports nothing from the engine at all, not even inside a function, and it loads no web resource. The folders and commands of the host project that it uses are declared by a workspace profile, optionally overridden by a `workbench.json` at the workspace root.
 
 ---
 
@@ -238,7 +238,7 @@ documentation cannot drift away from the code). Its contract:
 ├── doc/
 │   └── TECHNICAL_DOCUMENTATION.md # Comprehensive engineering and mathematical docs
 ├── src/
-│   ├── gui/                       # Desktop workbench, optional and offline: see section 16 of the technical documentation
+│   ├── gui/                       # Desktop workbench, optional and offline: see section 8 of the technical documentation
 │   │   ├── app.py                 # Offline guard, command line parsing, Qt application entry point
 │   │   ├── window.py              # The shell: five modules, one shared log console, cross module routes
 │   │   ├── paths.py               # Workspace discovery and the artifact roles read from disk
@@ -249,6 +249,7 @@ documentation cannot drift away from the code). Its contract:
 │   │   └── views/                 # Painted modules: canvas, stream, board, payload table, source
 │   └── neuro_symbolic/
 │       ├── __init__.py            # Package public interface
+│       ├── config.py              # Shared defaults: vocabulary, hyperparameters, gate thresholds, sampling constants
 │       ├── parser.py              # DifferentiableCYKParser, family gate, Viterbi AST extraction
 │       ├── grammar.py             # PCFGrammar, Symbol, ProductionRule, CYK derive, JSON/YAML/GF/Lark exporters
 │       ├── trainer.py             # DyckDataset (train/test split) & GrammarTrainer (AdamW, annealing)
@@ -384,7 +385,7 @@ $$A \to a:\ \delta = e(a),\ m = e(a) \qquad A \to B\,C:\ \delta = \delta_B + \de
 | **Selectivity (negative controls)** | `verify_negative_controls` | 100% rejection of 200 non-Dyck strings | **PASS (200/200)** |
 | **Rule induction quality** | `gold_rule_f1` | $F_1 \ge 0.90$ under NT alignment | **PASS (1.000)** |
 | **Language inclusion** | Z3 SMT Solver | **UNSAT** on certificate $+ \neg G$ | **PASS (UNSAT)** |
-| **Unit / integration tests** | pytest | All tests PASSED | **PASS (521 passed, 9 skipped)** |
+| **Unit / integration tests** | pytest | All tests PASSED | **PASS (536 passed, 10 skipped)** |
 
 ---
 
@@ -400,10 +401,10 @@ $$A \to a:\ \delta = e(a),\ m = e(a) \qquad A \to B\,C:\ \delta = \delta_B + \de
 - Safetensors (`safetensors`), the release format of the trained model weights
 - HTTP client for federated HTTP nodes (`httpx`)
 - pytest (`pytest`)
-- `tomli`, only on Python 3.10: the isolation gate of section 16 reads `pyproject.toml`, and its reader
+- `tomli`, only on Python 3.10: the isolation gate of section 8 reads `pyproject.toml`, and its reader
   `tomllib` is standard library only from 3.11 on, so `requirements.txt` and the `dev` extra carry
   `tomli>=2.0.0; python_version < "3.11"` and the test falls back to it
-- PyQt6 (`PyQt6`), optional and used only by the desktop workbench of section 16; the engine, the
+- PyQt6 (`PyQt6`), optional and used only by the desktop workbench of section 8; the engine, the
   trainer and the orchestrator run without it, and nothing in `src/neuro_symbolic` or
   `src/lingologos_orchestrator` imports Qt
 
@@ -417,7 +418,7 @@ Install dependencies:
 pip install -r requirements.txt
 pip install -e .
 pip install -e ".[publish]"   # only needed to upload a release, adds huggingface_hub
-pip install -e ".[gui]"       # only needed for the desktop workbench of section 16, adds PyQt6 and PyYAML
+pip install -e ".[gui]"       # only needed for the desktop workbench of section 8, adds PyQt6 and PyYAML
 ```
 
 ### End-to-End Synthesis and Artifact Export
@@ -465,7 +466,7 @@ python3 -m gui --version                   # workbench, PyQt and Qt versions, th
 ```
 On Windows PowerShell the second line reads `$env:PYTHONPATH = "src"; python -m gui`. The five
 modules are the generic topology canvas, the Lllayer stream, the board and hardware viewer, the
-payload manager and the SystemVerilog source analyzer, and section 16 of the technical documentation
+payload manager and the SystemVerilog source analyzer, and section 8 of the technical documentation
 says what each of them reads.
 Every view is filled from the filesystem: the tree, the schematic, the payload tables and the source
 list all come from what is on disk under `config/`, `datasets/`, `export_artifacts/` and
@@ -498,7 +499,7 @@ The workbench is a closed package. The engine, the trainer and the orchestrator 
 and `gui` imports nothing from them, at module level or inside a function, and never edits
 `sys.path`. It reaches the project through files it reads and commands it launches as separate
 processes. Which folders and which commands, is data: a built in workspace profile, overridden by an
-optional `workbench.json` at the workspace root (keys and defaults in section 16.3 of the technical
+optional `workbench.json` at the workspace root (keys and defaults in section 8.3 of the technical
 documentation). A key set to an empty string switches that feature off, and the button says why. The
 `[gui]` extra is optional in `pyproject.toml`, it carries PyQt6 and PyYAML, and `PyQt6` appears in
 `requirements.txt` with that same limit. `tests/test_workbench_isolation.py` enforces all of it,
@@ -524,8 +525,8 @@ pytest -v tests/
 ```
 The suite also carries the gates of the ASIC track described in section 11: `tests/test_asic_compiler.py`
 recomputes every numeric claim in `asic_chip/` from the committed files and
-`tests/test_asic_core_firmware.py` emulates the core firmware, and `tests/test_grammar_artifacts.py` re-runs the synthesis and compares the committed formal outputs, so 521 tests pass in this
-checkout with no HDL tool on the host (530 collected, nine skipped for optional extras and checkpoint folders the index does not carry). The ASIC steps that do need an external tool are
+`tests/test_asic_core_firmware.py` emulates the core firmware, and `tests/test_grammar_artifacts.py` re-runs the synthesis and compares the committed formal outputs, so 536 tests pass in this
+checkout with no HDL tool on the host (546 collected, ten skipped for optional extras and checkpoint folders the index does not carry). The ASIC steps that do need an external tool are
 documented in `asic_chip/doc/build_instructions.md`: Verilator 5.054 linted and simulated the
 design inside the image `verilator/verilator:latest`, OpenLane 2.3.10 with the sky130A PDK ran
 two complete place and routes in WSL Ubuntu, and Icarus Verilog has never run here. The
@@ -583,7 +584,7 @@ refuses to start a place and route until `--check` passes, which is what keeps a
 
 ### 11.3 Verification status, executed against not run
 
-`python -m pytest -v tests/` in this checkout: **521 passed, 9 skipped**, zero failures, zero errors. The nine skips are optional extras and checkpoint folders that `.gitignore` keeps out of the index, so they skip on a fresh clone as well. The synthesis that `tests/test_grammar_artifacts.py` performs once per session accounts for about 15 s of that wall time.
+`python -m pytest -v tests/` in this checkout: **536 passed, 10 skipped**, zero failures, zero errors. The ten skips are optional extras and checkpoint folders that `.gitignore` keeps out of the index, so they skip on a fresh clone as well. The synthesis that `tests/test_grammar_artifacts.py` performs once per session accounts for about 15 s of that wall time.
 Twenty six of those tests target the ASIC tree: twenty in `tests/test_asic_compiler.py`
 and six in `tests/test_asic_core_firmware.py`, plus the helper model in
 `tests/asic_reference_model.py` that recomputes the dot product, the GF field, the clause
@@ -765,7 +766,7 @@ is byte identical and only the per-step latency differs. `LINGOLOGOS_DISABLE_NAT
 that branch on any host, and the test suite compares the two branches for equality. The flag is
 consumed exclusively by the isolated `lllayer` CLI, because `NodeProcessRunner` builds a fixed node
 command line without flag pass-through, so topology, federated, and consolidated sessions never
-activate it. The full matrix and the measured results are recorded in section 15.5 of
+activate it. The full matrix and the measured results are recorded in section 7.5 of
 `doc/TECHNICAL_DOCUMENTATION.md`.
 
 Query the same node with a sentence instead of an envelope. `--data TEXT` (or `--data-file PATH`)
@@ -816,7 +817,7 @@ under `volatileState.grammarRoute`, so the turn protocol described above still h
 route loads the torch weights only when it is selected, and the answer inherits whatever the model
 inside the package can actually do, which is why the formal check stays in the path whatever package
 it reads.
-Section 15.8 of `doc/TECHNICAL_DOCUMENTATION.md` states the invariants and the measured commands.
+Section 7.8 of `doc/TECHNICAL_DOCUMENTATION.md` states the invariants and the measured commands.
 
 ---
 

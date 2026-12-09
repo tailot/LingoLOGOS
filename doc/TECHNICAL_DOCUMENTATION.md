@@ -11,6 +11,7 @@ The codebase implements a hybrid neural-symbolic architecture structured as foll
 ```
 src/neuro_symbolic/
 ├── __init__.py          # Public interface and module exports
+├── config.py            # Shared defaults: vocabulary, hyperparameters, gate thresholds, sampling constants
 ├── parser.py            # DifferentiableCYKParser: Inside CYK (log semiring), family gate, Viterbi AST
 ├── grammar.py           # PCFGrammar, ProductionRule, Symbol, pruning + renormalization, derive(), exporters
 ├── trainer.py           # DyckDataset (train/test split), GrammarTrainer (NLL + mixture entropy, annealing)
@@ -24,6 +25,12 @@ src/neuro_symbolic/
 The modules whose names are imported elsewhere - `parser.py`, `training.py`, `model.py` and
 `reference.py` - declare an explicit `__all__` listing exactly the public surface, so the package
 interface, the linters and the star imports agree on the contract.
+
+`config.py` is the single source of truth for the shared defaults of the package: the vocabulary,
+the learning rate, the temperature and entropy schedules, the weight decay, the negative control
+gate threshold, the leaf sampling probability and the maximum leaf length. `trainer.py` and
+`synthesize.py` both import them, so the trainer defaults and the command line defaults of the
+synthesis pipeline are one set of numbers.
 
 ### 1.1 `parser.py` - DifferentiableCYKParser
 - **Parameter Representations**:
@@ -454,14 +461,14 @@ separates executed from declared claim by claim.
   - `pyyaml >= 6.0`
   - `numpy >= 1.24.0`
   - `safetensors >= 0.4.0` - release format of the pure-model weights, section 1.8
-  - `httpx >= 0.24.0` - client of the federated HTTP transport of section 13.5, used only when a node
+  - `httpx >= 0.24.0` - client of the federated HTTP transport of section 5.5, used only when a node
     declares `"transport": "http"`
   - `pytest >= 8.0.0`
   - `tomli >= 2.0.0`, marked `python_version < "3.11"` - the reader of `pyproject.toml` used by
     `tests/test_workbench_isolation.py`. `tomllib` is standard library from 3.11 on, and the declared
     floor of this project is 3.10, so on that interpreter the gate imports `tomli` instead; on 3.11 and
     newer the marker resolves away and nothing is installed
-- The federated Git transport of section 13.5 shells out to `git`, an external program that must be on
+- The federated Git transport of section 5.5 shells out to `git`, an external program that must be on
   the `PATH` for a node declaring `"transport": "git"`; no other Python package is involved.
 - Optional, used only when publishing: `huggingface_hub >= 0.23.0`, installed with
   `pip install -e ".[publish]"`. The dataset publishers under `datasets/*/tools/publish_dataset.py`
@@ -517,7 +524,7 @@ pytest -v tests/
 ```
 The repository includes `.github/workflows/ci.yml` running pytest and the synthesis pipeline on GitHub Actions across Python versions 3.10, 3.11, and 3.12.
 That floor is the reason the isolation gate has two readers: `tomllib` is standard library only from 3.11 on, and the gate parses `pyproject.toml` on every interpreter in the matrix, so it falls back to `tomli` under the marker `python_version < "3.11"`.
-Section 16.6 records the other thing that matrix needs, the native libraries Qt loads on Linux and the `QT_QPA_PLATFORM=offscreen` the workbench tests run under.
+Section 8.6 records the other thing that matrix needs, the native libraries Qt loads on Linux and the `QT_QPA_PLATFORM=offscreen` the workbench tests run under.
 
 ### 2.4 Building and Checking the `asic_chip/` Track
 
@@ -687,7 +694,10 @@ together with its derivation tree, and the status is `STATUS_REFUTED`. The same 
 A signature per non-terminal is an *under-approximation*: some grammars generate only balanced words
 but admit no such signature (the context in which a non-terminal occurs matters). The verifier then
 answers `INCONCLUSIVE` rather than `UNSAT`. The failure mode is therefore conservative — it can never
-produce a false "sound" verdict, which is exactly the bug the previous encoding had.
+produce a false "sound" verdict, which is exactly the bug the previous encoding had. A solver that
+answers `unknown` on the signature premises is likewise reported as `INCONCLUSIVE`, with a note
+naming the unknown answer: `z3.unknown` and `z3.unsat` are distinct verdicts, and only the latter
+points at a grammar defect.
 
 #### Note on the single-string diagnostic
 `check_word_balance_z3(tokens)` encodes one word with integer states $R_0, \dots, R_n$, premises
@@ -697,6 +707,8 @@ The old encoding placed $\forall i, R_i \ge 0$ among the **premises**; for `())`
 premises are unsatisfiable on their own, so `check(P ∧ ¬G)` returned `UNSAT` trivially and the tool
 reported "sound" for malformed words. The current version guards premise consistency
 (`INCONSISTENT_PREMISES`) and returns `INVALID` for those inputs, as asserted by the regression tests.
+The same distinction applies to the single-string guard: a premise set the solver cannot decide
+reports `UNKNOWN`, never `INCONSISTENT_PREMISES`.
 
 ---
 
@@ -819,9 +831,9 @@ readback matches the model.
 
 ---
 
-## 13. Distributed Multi-Instance Orchestrator (RFC LingoLOGOS-MULTI-ORCH-v1)
+## 5. Distributed Multi-Instance Orchestrator (RFC LingoLOGOS-MULTI-ORCH-v1)
 
-### 13.1 Mathematical and Formal Formulation
+### 5.1 Mathematical and Formal Formulation
 
 The communication network is formalized as a directed graph:
 
@@ -835,7 +847,7 @@ $$(u, v) \in E$$
 
 If a node $u$ attempts to route an envelope to a recipient $w \notin \{v \in V \mid (u, v) \in E\}$, the centralized message broker intercepts the payload and aborts with a `RoutingError`.
 
-### 13.2 Volatile State and Temporal Invariants
+### 5.2 Volatile State and Temporal Invariants
 
 Time in the multi-instance network is modeled as a strictly discrete, volatile tick counter:
 
@@ -847,7 +859,7 @@ $$\mathcal{S}_{\text{volatile}}^{(k)} = \langle \tau_k, \dots \rangle$$
 
 - **Isolation Invariant**: Each node $v_i \in V$ runs as an isolated OS process via the CLI interface `lllayer`. No node implementation code is imported as an in-process module. Inter-process communication is performed strictly over standard I/O streams using JSON-encoded envelopes. The runner builds the environment of the node process explicitly and prepends the absolute folder that holds the `lingologos_orchestrator` package to `PYTHONPATH`: the node runs in its own working directory, where a relative entry inherited from the caller would not resolve, and a value the caller already had is kept behind that entry so an installed deployment is unaffected.
 
-### 13.3 Formal SMT Verification with Z3
+### 5.3 Formal SMT Verification with Z3
 
 For each transmission turn $k$ from node $u$ to node $v$, the orchestrator gathers:
 1. Node ontology declarations and axioms $\mathcal{O}_u$ from `datasets/{u}/ontology.smt2`.
@@ -861,16 +873,18 @@ Before submission to Z3, symbol declarations in $\mathcal{D}_k$ are deduplicated
 
 $$\mathrm{Check}(\mathcal{T}_k) \in \{\mathrm{sat}, \mathrm{unsat}, \mathrm{unknown}\}$$
 
-### 13.4 Termination Invariants
+### 5.4 Termination Invariants
 
 The orchestrator evaluates termination condition $\mathcal{C}$ at each turn $k$:
 
 - **UNSAT Breaker**: If $\mathrm{Check}(\mathcal{T}_k) = \mathrm{unsat}$ and $\mathcal{C} \in \{\text{UNSAT\_BREAKER}, \text{Z3\_SAT\_CONVERGENCE\_OR\_UNSAT\_BREAKER}\}$, execution aborts immediately to prevent propagation of contradictory or safety-violating state transitions.
 - **SAT Convergence**: If $\mathrm{Check}(\mathcal{T}_k) = \mathrm{sat}$ continuously across all active edges $|E|$, consensus is certified and the session terminates successfully with `SAT_CONVERGENCE`.
 - **Turn Bound Exhaustion**: If $k = \text{maxTurns}$ is reached without convergence or breaker trip, the session halts with `MAX_TURNS_REACHED`.
+- **Termination taxonomy**: the reasons are the members of the `TerminationCondition` enum of `schema.py` (`SAT_CONVERGENCE`, `UNSAT_BREAKER`, `Z3_SAT_CONVERGENCE_OR_UNSAT_BREAKER`, `MAX_TURNS`). The orchestrator arms the breaker and the convergence check from the enum member instead of a substring test, and `TerminationCondition.parse` keeps a legacy substring fallback so an older reason string still resolves.
+- **Honest verdict**: `ExecutionResult.success` is derived from the termination reason, never set by hand: only `SAT_CONVERGENCE` reports success, so an UNSAT breaker trip, a max turns halt, or an empty routing matrix report failure, and the CLI maps the flag to `Verdict: PASS|FAIL` with exit code 0 or 1. Transcript, verdict line and process status cannot disagree.
 - **Session Transcript**: the `ExecutionResult` of the session is serialized to `runtime_state/<sessionId>_transcript.json`. The transcript is a governance artifact and not an optional debug dump, so a failure to write it (missing folder, permission error, or a record that cannot be serialized) is reported on stderr and the session still returns its result: the verdict of the run has already been computed and must not be lost because an auxiliary file could not be produced.
 
-### 13.5 Federated Infrastructure and Universal Transport Resolver
+### 5.5 Federated Infrastructure and Universal Transport Resolver
 
 The orchestrator supports universal federation across heterogeneous execution environments. A
 federated node adds four fields to the topology entry: `transport`, `remote_source`, `branch`,
@@ -914,7 +928,7 @@ federated node adds four fields to the topology entry: `transport`, `remote_sour
 `NodeResolver.resolve` turns those fields into absolute paths: `grammar_path`, `ontology_path`,
 `seed_path`, and `node_dir`, the folder of the ontology that Phase 02 passes to the node process as
 `--node-dir`. The folder is configurable, the file names are not, because the node CLI contract of
-section 13.3 requires the three specification files to sit in one directory. The seed payload of a
+section 5.3 requires the three specification files to sit in one directory. The seed payload of a
 federated node must declare `sender` equal to the node id; a consolidated macro node is the one
 exception, since the seed of its representative is relabelled to the macro id.
 
@@ -944,22 +958,26 @@ every node of its folder, so one probe settles the whole session. A process that
 different protocol version is a genuine mismatch and stays a `NodeHandshakeError`; only silence
 falls back.
 The Z3 verifier reuses one solver per ontology session instead of rebuilding every assertion of
-the theory on each turn, refreshing only the per turn assertions of section 13.3; a reused session
+the theory on each turn, refreshing only the per turn assertions of section 5.3; a reused session
 reports the verdicts the from scratch path reports, including the broken ontology error, and the
 reuse is one constructor switch (`reuse_sessions`) that tests compare against the from scratch
 path. `HttpNodeRunner` holds no local process, so closing it only marks it closed.
 
-### 13.6 Infinite Node Scalability ($N \to \infty$)
+### 5.6 Infinite Node Scalability ($N \to \infty$)
 
 To scale beyond static $N$-node configurations:
 - **Event-Driven Message Bus (`EventBus`)**: the turn loop publishes the output envelope of every
   executed turn on the topic `channel/<sender>/<recipient>`, so a streaming subscriber observes the
   dialogue without being a routing endpoint. A subscriber on `*` receives every envelope, and
-  `get_history()` returns exactly one envelope per executed turn.
-- **Dynamic Node Spawner (`DynamicNodeSpawner`)**: `spawn_sub_node` emits the metadata of a
-  sub-agent (generated node id, role, transport, parent id, task, and specification folder). The
-  supervisor adds that entry to a federated configuration and starts a session over it; the
-  orchestrator does not spawn a node in the middle of a running session.
+  `get_history()` returns exactly one envelope per executed turn. Delivery is isolated: the
+  publisher snapshots the handler list under the lock and runs every handler under its own
+  exception guard, so a subscriber that raises neither stops the other subscribers nor the turn
+  loop; the fault is printed to stderr and the bus keeps running.
+- **Dynamic Node Spawner**: planned, not shipped. The scaffolding that would emit the metadata of a
+  sub-agent (`spawn_sub_node`: generated node id, role, transport, parent id, task, and
+  specification folder) never entered the session lifecycle, so it is not part of the production
+  package; the reference scaffolding lives in `tests/test_federation.py`, marked as
+  planned-not-shipped. The orchestrator does not spawn a node in the middle of a running session.
 - **Centralized SMT Solver Pool (`SMTSolverPool`)**: Phase 01 queues one `SolverTask` per node
   ontology and dispatches them through `verify_batch`, so the ontology precheck of $N$ nodes runs on
   the pooled workers instead of sequentially. Each worker binds its verifier to a dedicated
@@ -967,11 +985,11 @@ To scale beyond static $N$-node configurations:
   default): the implicit Z3 main context is shared process wide and is not safe to parse into
   from several threads at once, which the isolation avoids, and the budget keeps a pathological
   assertion set from holding a worker -- and therefore a session turn -- forever, since the node
-  process timeout of section 13.3 only protects nodes that run as separate processes. A bounded
+  process timeout of section 5.3 only protects nodes that run as separate processes. A bounded
   search that does not finish reports `unknown`, never a wrong verdict. `run_session` shuts the
   pool down in a `finally` block, so the worker threads never outlive the session.
 
-### 13.7 Model Consolidation
+### 5.7 Model Consolidation
 
 The `ModelConsolidator` contracts complex $N$-node federated or multi-agent topologies. Every node is
 mapped by the role classifier $\mu$ to a functional category, searching the role text for the
@@ -994,11 +1012,11 @@ $\mu(v) \in \{\text{proponent}, \text{opponent}, \text{validator}\}$.
 
 ---
 
-## 14. Edge-NSAC Dynamic Board Topology (Single-Chip vs Multi-Chip)
+## 6. Edge-NSAC Dynamic Board Topology (Single-Chip vs Multi-Chip)
 
 The hardware infrastructure and routing architecture configure the computation topology dynamically, preserving and extending the neuro-symbolic engine (RTL synthesis, Z3 SMT solver, and GF grammar verification) to multi-dataset processing via partitioning, dynamic loading, and parallel mapping.
 
-### 14.1 Operational Modes
+### 6.1 Operational Modes
 - **Single-Chip / Single-Dataset (Standalone Mode)**:
   - External SerDes and high-speed transceivers are placed into low-power clock gating.
   - Internal loopback routes `tx_local` directly to `rx_local`.
@@ -1008,7 +1026,7 @@ The hardware infrastructure and routing architecture configure the computation t
   - Each chip acquires physical identity from hardware strapping pins `HARDWARE_NODE_ID[3:0]`.
   - Compute roles are allocated dynamically (e.g., Agente Alfa proponent, Agente Beta opponent, Arbitro Logico validator).
 
-### 14.2 Hardware Router Module: `lingologos_topology_router.sv`
+### 6.2 Hardware Router Module: `lingologos_topology_router.sv`
 The switch of each die lives in `asic_chip/rtl/core/lingologos_topology_router.sv`: one
 instance per die, a registered single hop switch, configured by four of the five fields of
 `TOPOLOGY_CTRL` as those fields are decoded by the control and status layer.
@@ -1086,7 +1104,7 @@ it. `tests/test_topology_router.py::test_the_switch_is_linted_and_simulated_but_
 locks that boundary in both directions.
 
 
-### 14.3 CSR Control Register: `TOPOLOGY_CTRL`
+### 6.3 CSR Control Register: `TOPOLOGY_CTRL`
 The 32-bit `TOPOLOGY_CTRL` register controls the router and dataset routing configuration:
 
 | Bit Range | Field Name | Access | Description |
@@ -1106,14 +1124,14 @@ and the switch, not a memory mapped register of the chip that was placed and rou
 `tests/test_topology_router.py::test_switch_is_sized_by_the_register_it_is_wired_to` compares
 the widths of the two sides, which is where a silent disagreement would start.
 
-### 14.4 Software Auto-Discovery and Handshake Flow (`lllayer`)
+### 6.4 Software Auto-Discovery and Handshake Flow (`lllayer`)
 When `lllayer` initialises on a node:
 1. **Strapping Read**: Obtains `NODE_ID` from hardware pins.
 2. **Board Network Probing**: Sends probing packets over external links.
    - **Timeout (0 peers)**: Fallback to Standalone Mode (`TOPOLOGY_CTRL.STANDALONE = 1`, `DATASET_ID = 0`, local autonomous validation).
    - **Responses from $N-1$ peers**: Multi-Chip Mode (`TOPOLOGY_CTRL.STANDALONE = 0`, `TOTAL_NODES = N`, partition dataset shards across `DATASET_ID`, assign distributed roles).
 
-### 14.5 Developer Environment Automation: PowerShell & WSL Bridge
+### 6.5 Developer Environment Automation: PowerShell & WSL Bridge
 The script `Activate.ps1` (`.venv-train/Scripts/Activate.ps1` and `scripts/Activate.ps1`) establishes an idempotent bridge from Windows PowerShell into the WSL Ubuntu environment:
 1. Converts the Windows project path to WSL format via `wslpath -u`.
 2. Checks for and idempotently creates `.venv-wsl` if missing.
@@ -1122,9 +1140,9 @@ The script `Activate.ps1` (`.venv-train/Scripts/Activate.ps1` and `scripts/Activ
 
 ---
 
-## 15. In-Memory Constrained Decoding and AST Pruning Engine (`lllayer`)
+## 7. In-Memory Constrained Decoding and AST Pruning Engine (`lllayer`)
 
-### 15.1 Mathematical Formulation of Constrained Autoregressive Decoding
+### 7.1 Mathematical Formulation of Constrained Autoregressive Decoding
 
 Let $\mathcal{V}$ be the vocabulary with cardinality $|\mathcal{V}| = N$. At each autoregressive step $t$, the runner model computes scoring function $\mathbf{z}_t = f_\theta(y_{<t}) \in \mathbb{R}^N$.
 
@@ -1134,7 +1152,7 @@ $$\delta: \mathcal{S} \times \mathcal{V} \to \mathcal{S} \cup \{\bot\}$$
 
 where $\bot$ indicates an invalid transition that violates formal grammar $\mathcal{G}$ or logical constraints $C_{\text{SMT}}$ evaluated on Z3.
 
-### 15.2 Zero-Copy In-Memory Vector Masking ($\mathcal{O}(1)$ Allocation)
+### 7.2 Zero-Copy In-Memory Vector Masking ($\mathcal{O}(1)$ Allocation)
 
 The set of admitted tokens at state $s_t$ is:
 
@@ -1150,7 +1168,7 @@ $$\mathbf{\hat{z}}_t = \mathbf{z}_t + \mathbf{m}_t$$
 
 $$\lim_{m_{t,i} \to -\infty} P(y_t = i \mid y_{<t}, s_t) = \frac{\exp(z_{t,i} + m_{t,i})}{\sum_{j=1}^N \exp(z_{t,j} + m_{t,j})} = 0, \quad \forall i \notin \mathcal{A}(s_t)$$
 
-### 15.3 Deterministic AST Tree Pruning Operator
+### 7.3 Deterministic AST Tree Pruning Operator
 
 Given an AST $T_A = (V_A, E_A)$, deterministic synthesis $T_B = \pi(T_A)$ applies projection operator $\pi$:
 
@@ -1158,15 +1176,15 @@ $$\pi(v) = \begin{cases} v & \text{if } \mathrm{Type}(v) \in \mathcal{T}_{\text{
 
 When encountering a node whose semantic salience is not essential (such as `OPTIONAL_MODIFIER`), the engine transitions into terminal closing state $\mathcal{S}_{\text{terminal\_closing}}$, masking all tokens except closing parenthesization tokens.
 
-### 15.4 C-FFI Native Accelerator and Pure Vector Fallback
+### 7.4 C-FFI Native Accelerator and Pure Vector Fallback
 
 - **C-FFI Kernel (`src/lingologos_orchestrator/native/masker.cpp`)**: Exports `masker_init`, `masker_update_allowed`, `masker_apply_in_place`, and `masker_free`. Reuses contiguous RAM float buffer across steps with zero allocations inside the loop.
 - **Python Bridge (`src/lingologos_orchestrator/lllayer_masker.py`)**: `NativeASTLogitsProcessor` manages C pointers, zero-copy contiguous numpy array pass-through, and graceful fallback to numpy in memory.
 - **Incremental Engine (`src/lingologos_orchestrator/lllayer_engine.py`)**: `IncrementalASTEngine` drives step-by-step decoding, AST stack tracking, and subtree pruning triggers.
-- **Routing Core (`src/lingologos_orchestrator/lllayer_text.py`)**: `route_text` selects the grammar source (built-in alphabet, declared topology, trained package), scores the tokens the sentence actually mentions, decodes under the mask, and verifies the result. Section 15.8 states the invariants.
-- **CLI Flag (`lllayer`)**: `--constrained-decoding` activates the in-memory AST-guided logits masker for node execution. `--data` and `--data-file` activate the text query path of section 15.8.
+- **Routing Core (`src/lingologos_orchestrator/lllayer_text.py`)**: `route_text` selects the grammar source (built-in alphabet, declared topology, trained package), scores the tokens the sentence actually mentions, decodes under the mask, and verifies the result. Section 7.8 states the invariants.
+- **CLI Flag (`lllayer`)**: `--constrained-decoding` activates the in-memory AST-guided logits masker for node execution. `--data` and `--data-file` activate the text query path of section 7.8.
 
-### 15.5 Host Support for the Masking Kernel
+### 7.5 Host Support for the Masking Kernel
 
 The masking layer runs on Linux and on Windows, and the selection between the two kernels never
 goes through a shell:
@@ -1197,13 +1215,13 @@ goes through a shell:
 | Windows PowerShell, no C++ compiler installed | numpy buffer | `is_native` is `False`; the same mask vector is produced; masker file `11 passed, 1 skipped`; whole suite `243 passed, 1 skipped`, zero failures |
 | Windows with MinGW-w64 or LLVM clang | `masker.dll` | Expected by symmetry with the Linux branch. Not exercised on this machine: no C++ compiler is installed on the Windows side, and the WSL distribution cannot take the sudo password needed to install a cross toolchain |
 
-Both branches satisfy the same equivalence gate of section 15.2: `test_native_kernel_matches_numpy_reference`
+Both branches satisfy the same equivalence gate of section 7.2: `test_native_kernel_matches_numpy_reference`
 compares the C kernel against the numpy buffer over six admission sets on a 64 wide vocabulary and
 requires `np.array_equal`, and `test_reference_decoding_is_identical_on_both_kernels` requires the
 decoded AST to be identical whichever branch decoded it. Generated binaries stay untracked, because
 `.gitignore` lists `*.so`, `*.dylib`, and `*.dll` in agreement with the zero binary rule of `AGENTS.md`.
 
-### 15.6 Cross-Platform Test Contract
+### 7.6 Cross-Platform Test Contract
 
 `tests/test_lllayer_masker.py` must be green on both hosts, and its assertions are written so that
 they are:
@@ -1229,15 +1247,15 @@ Recorded status: Windows host `243 passed, 1 skipped, 0 failed`. Linux, checked 
 a temporary environment holding `numpy`, `pytest`, `z3-solver`, and `httpx`: masker test file
 `12 passed`, including the native comparison that skips on Windows. The `.venv-wsl` environment stored
 in the checkout still holds no installed dependencies, so a Linux session run needs the setup command
-of section 14 that installs `requirements.txt`.
+of section 6 that installs `requirements.txt`.
 
-### 15.7 Integration Boundary of the Introduced Engine
+### 7.7 Integration Boundary of the Introduced Engine
 
 The current engine is a reference harness rather than the production decoding path, and the boundary
 matters when the flag is evaluated against topologies and datasets.
 
-- **Fixed reference grammar**: `run_constrained_ast_decoding(node_id, role, incoming_ast, vocab_size)`
-  is now a thin call into `route_text(incoming_ast, grammar="generic")` of section 15.8, which builds
+- **Fixed reference grammar**: `run_constrained_ast_decoding(incoming_ast)`
+  is now a thin call into `route_text(incoming_ast, grammar="generic")` of section 7.8, which builds
   the same hard-coded eight token micro-grammar (`ROOT`, `(`, `Transition`, `StateA`, `StateB`, `)`,
   `END`, `MODIFIER`). The incoming AST reaches `run_session` as `prompt` and is never consumed, and
   the node folder (`grammar.gf`, `ontology.smt2`, `seed_payload.json`) is never read. Measured on the
@@ -1247,7 +1265,7 @@ matters when the flag is evaluated against topologies and datasets.
   reply builder of `generate_node_response` appends the `(Node <node_id>)` suffix.
 - **Pruning stays dormant through the CLI**: `MockRunnerModel.get_logits` returns a constant vector
   and `sample` takes the greedy argmax, so at `NODE_TRANS` the lower indexed essential token wins over
-  `MODIFIER` and the ancillary projection $\pi$ of section 15.3 is never triggered. Only the dedicated
+  `MODIFIER` and the ancillary projection $\pi$ of section 7.3 is never triggered. Only the dedicated
   unit test, which restricts `NODE_TRANS` to the modifier token, exercises that branch.
 - **Dataset turn payloads bypass the masker**: a folder holding `turn_<n>_payload.json`
   short-circuits `generate_node_response` before the masking branch, so recorded payloads take
@@ -1265,19 +1283,22 @@ matters when the flag is evaluated against topologies and datasets.
   capability.
 - **Masking stacks are folded on the dataset route**: grammar driven masking for the learned model
   lives in `src/neuro_symbolic/masking.py` through `AlgebraMask` and `TokenStreamMask`, which walk the
-  bracket algebra over the tokenizer ids. `DatasetGrammarRouter` of section 15.8 asks
+  bracket algebra over the tokenizer ids. `DatasetGrammarRouter` of section 7.8 asks
   `TokenStreamMask.allowed_next_ids(prefix)` for the admitted ids at each step and passes that set to
   `NativeASTLogitsProcessor.update_mask_from_ast_state`, so the algebra automaton now drives the same
-  zero copy kernel of section 15.2 instead of a parallel mechanism. The turn path described above
-  still runs its own eight token alphabet, and that is the smaller surface a future change is
-  expected to replace.
+  zero copy kernel of section 7.2 instead of a parallel mechanism. `TokenStreamMask` decodes
+  incrementally: it caches the automaton cursor of each growing prefix and steps a copy of the
+  state over the appended tokens only, with identity and content validation and a full replay
+  fallback on any mismatch, so routing a long sentence never re-walks the whole prefix at every
+  step. The turn path described above still runs its own eight token alphabet, and that is the
+  smaller surface a future change is expected to replace.
 
-### 15.8 Text Routing: One Sentence In, One Validated Tree Out (`--data`)
+### 7.8 Text Routing: One Sentence In, One Validated Tree Out (`--data`)
 
 Until this section the node only answered envelope turns, and no path accepted a sentence. `--data
 TEXT` and `--data-file PATH` add a query mode: the sentence is routed to a grammar source, decoded
-under the in-memory mask of section 15.2, and returned as a tree. The turn protocol is untouched, the
-wrapper without those flags is byte for byte what it was, and the harness of section 15.7 is now one
+under the in-memory mask of section 7.2, and returned as a tree. The turn protocol is untouched, the
+wrapper without those flags is byte for byte what it was, and the harness of section 7.7 is now one
 call into the same core with `grammar="generic"`.
 
 **Grammar sources.** `route_text(text, grammar, topology_config, model_package, dataset_root,
@@ -1286,7 +1307,7 @@ node_dir, device, max_steps)` in `src/lingologos_orchestrator/lllayer_text.py` o
 
 | `--grammar` | alphabet | admissible set $\mathcal{A}(s_t)$ built from | prerequisites |
 | :--- | :--- | :--- | :--- |
-| `generic` | the eight token micro-grammar of section 15.7 | `SimpleASTGrammar` transitions of `lllayer_engine` | none |
+| `generic` | the eight token micro-grammar of section 7.7 | `SimpleASTGrammar` transitions of `lllayer_engine` | none |
 | `topology` | `(`, `Transition`, the node ids of the topology, `MODIFIER`, `)` | `TopologyConfig` instances and its `routingMatrix` | `--topology-config` |
 | `dataset` | the learned tokenizer of a release package | `TokenStreamMask` and `AlgebraMask` of `src/neuro_symbolic/masking.py` | a package holding `tokenizer.json`, `mask_spec.json`, and `model.safetensors` or `model.pt` |
 | `auto` | first source that resolves: explicit `--model-package`, a package inside `--node-dir`, `--topology-config`, then `generic` | | default |
@@ -1325,7 +1346,7 @@ well-formedness while grounding is a property of the scores, not of the automato
    exits with code 2, prints nothing on stdout, and the line lists the declared alternatives, so the
    caller can retry with a valid sentence instead of parsing an invented tree.
 
-**Measured on this host** (CPU; the C kernel of section 15.4 is unavailable here, so the numpy
+**Measured on this host** (CPU; the C kernel of section 7.4 is unavailable here, so the numpy
 fallback of `is_native=False` runs):
 
 ```bash
@@ -1354,7 +1375,7 @@ dictionary (mentioned symbols with positions, candidate routes, the decoded rout
 statistics). `topologyCtrl` and `datasetId` propagate as before. `--format auto` picks `envelope`
 when an envelope came in and a human readable report otherwise; `--format tree` prints the tree only,
 which is the form meant for scripts. `--show-topology` prints the binding as JSON: session id,
-declared nodes, the routing matrix as adjacency, and the `TOPOLOGY_CTRL` register of section 14.3.
+declared nodes, the routing matrix as adjacency, and the `TOPOLOGY_CTRL` register of section 6.3.
 
 `tests/test_lllayer_text_routing.py` locks all of this: the three routes, the two refusal messages,
 mention order, the envelope round trip through `Envelope.from_dict`, and the fact that the turn path
@@ -1372,11 +1393,11 @@ editor starts without its byte order mark, so the same sentence decodes to the s
 
 ---
 
-## 16. Desktop Workbench (`src/gui`)
+## 8. Desktop Workbench (`src/gui`)
 
 The workbench is an optional PyQt6 desktop application over a checkout. It is a viewer and a launcher: it reads files from the workspace, it starts commands as separate processes, and it never imports the project it sits in. It loads no web resource (no CDN, no remote font or icon, no embedded browser); the style sheet is a local string and the icons are the standard pixmaps of the Qt style.
 
-### 16.1 Modules
+### 8.1 Modules
 
 One tab of the shell window per module:
 
@@ -1393,7 +1414,7 @@ The workbench holds at most a bounded window of any one payload file. The worksp
 
 The workbench package is organised so that the shared behaviour of a module lives in one place and the geometry of a drawing lives in another. Every module panel derives from a single base class, `gui.views.base.PanelBase`, which owns the workspace handle, the log console and its one-line say helper, the status chip and the chip strip, the root layout, and the registry of the worker threads that module started: `claim_workers` names the slots before any thread exists, `own_worker` records a thread the moment it starts, and the default `stop_worker` hands all of them to the shutdown helpers of the worker layer, so a panel can no longer forget to stop something it started. The two largest views are split along their natural seam. The canvas is `views/canvas_items.py` (the node, port and link items and their geometry) plus `views/canvas_view.py` (the scene, the view, its zoom and animation), with `views/canvas.py` holding only the panel; the board module is `views/schematic.py` (the painted die layout, its zoom and its pulse) plus `views/hardware.py` (the artifact tree, the derived fault plan, the export card and the runners). Nothing moves: every public class and constant stays importable from the module path it always had, so the tests and the shell keep saying `gui.views.canvas` and `gui.views.hardware`. The isolation rule is enforced by a wider guard: the identifiers of the host project now include the export folder, the Verilator object directory and the make targets, and none of them appears in a code literal outside the workspace profile. The interface asks the profile for a build step by role (lint, simulate, testbench) and for the artifacts folder by key, and the card titles and tooltips name whatever the workspace profile actually declares.
 
-### 16.2 Closed package rule
+### 8.2 Closed package rule
 
 Let `G` be the set of modules under `src/gui` and `P` the set of every other module of the project. The workbench maintains two invariants:
 
@@ -1402,14 +1423,14 @@ Let `G` be the set of modules under `src/gui` and `P` the set of every other mod
 
 The project is reached only through files read and commands launched. The names of the host project (`lingologos_orchestrator`, `asic_chip`, the engine package) may appear in code string literals only inside `model/profile.py`; docstrings and comments may still describe the project. `tests/test_workbench_isolation.py` checks all of it from the syntax trees.
 
-### 16.3 Workspace profile
+### 8.3 Workspace profile
 
 `model/profile.py` is the single place that names the host project. A profile is a mapping; the built in defaults describe this repository, and an optional `workbench.json` at the workspace root is merged over them.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `name` | `lingologos` | Label shown in the console. |
-| `directories` | see below | Folders relative to the root. Keys: `config`, `topologies`, `datasets`, `artifacts`, `hardware`, `rtl`, `sim`, `runtime_state`, `sources`. A key left out keeps its default. |
+| `directories` | see below | Folders relative to the root. Keys: `config`, `topologies`, `datasets`, `artifacts`, `hardware`, `rtl`, `sim`, `runtime_state`, `sources`, `factory`, `visualization_board`, `system_board`, `netlists`, `gds_dir`, `lef_dir`, `def_dir`, `sdc_dir`, `reports_dir`. A key left out keeps its default. |
 | `session_module` | `lingologos_orchestrator.cli` | Module run with `python -m` for a live session. Empty: no live session. |
 | `session_python_path` | `["src"]` | Folders put first on `PYTHONPATH` for that session. |
 | `export_script` | `asic_chip/scripts/export_artifacts.py` | Script behind the export button. Empty: export unavailable. |
@@ -1422,28 +1443,28 @@ The project is reached only through files read and commands launched. The names 
 | `query_json_flag` | `--json` | Flag the chat appends so the tool answers with a machine readable record. |
 | `query_timeout_seconds` | `180` | Bounded wait the chat gives one question. |
 
-Default `directories`: `config` is `config`, `topologies` is `topologies`, `datasets` is `datasets`, `artifacts` is `export_artifacts`, `hardware` is `asic_chip`, `rtl` is `asic_chip/rtl`, `sim` is `asic_chip/sim`, `runtime_state` is `runtime_state`, `sources` is `src`.
+Default `directories`: `config` is `config`, `topologies` is `topologies`, `datasets` is `datasets`, `artifacts` is `export_artifacts`, `hardware` is `asic_chip`, `rtl` is `asic_chip/rtl`, `sim` is `asic_chip/sim`, `runtime_state` is `runtime_state`, `sources` is `src`, `factory` is `export_artifacts/factory`, `visualization_board` is `export_artifacts/visualization_board`, `system_board` is `export_artifacts/visualization_board/system_board`, `netlists` is `export_artifacts/visualization_board/netlists`, `gds_dir` is `export_artifacts/factory/gds`, `lef_dir` is `export_artifacts/factory/lef`, `def_dir` is `export_artifacts/factory/def`, `sdc_dir` is `export_artifacts/factory/sdc`, `reports_dir` is `export_artifacts/factory/reports`. Every default spells its full path, so overriding `artifacts` alone does not drag the export subtrees along.
 
 Rules:
 
-- **Discovery**: a directory is a workspace root when it holds `workbench.json`, or both `pyproject.toml` and `src`. The scan of section 4 of the interface contract (`factory/`, `visualization_board/` and their subfolders under the `artifacts` folder) is fixed.
+- **Discovery**: a directory is a workspace root when it holds `workbench.json`, or both `pyproject.toml` and `src`. The scan of section 4 of the interface contract (`factory/`, `visualization_board/`, `system_board/`, `netlists/` and the GDS, LEF, DEF, SDC and report folders) follows the profile directory keys above, so `workbench.json` can relocate the whole export tree.
 - **Switching off**: an empty string for a command or a script disables the feature. The plan stays visible, `available` is false and the reason names `workbench.json`.
 - **Failure**: a file that cannot be read, is not an object, or carries a wrong type or an unknown key never stops the workbench. The defaults stay in force for what could not be used, and each reason is printed to the console as a warning at start up.
 
-### 16.4 YAML topology documents
+### 8.4 YAML topology documents
 
 `load_graph_file` and `save_graph` choose JSON or YAML by suffix (`.json`, `.yaml`, `.yml`); the dialect is still detected from the document shape. The top level must be a mapping. PyYAML is imported inside the function that needs it, so JSON sessions never require it; without it a YAML document fails with a message that names `pip install PyYAML`. The workspace scan keeps to the JSON family on purpose, since the other modules that consume a topology file read JSON only; the canvas dialogs and the file drop route accept YAML.
 
-### 16.5 Source panel parse requests
+### 8.5 Source panel parse requests
 
 Each `load_path` call of the SystemVerilog panel takes a serial number, and a parse result is applied only if its serial is still the newest. Two consequences: a slow older parse cannot overwrite a newer request, and the automatic first load that follows a workspace scan runs only when nothing was ever requested, so it cannot overtake a file the user already chose.
 
-### 16.6 Tests
+### 8.6 Tests
 
 `tests/test_workbench_*.py` run headless with `QT_QPA_PLATFORM=offscreen`, which the GUI test modules set themselves before importing Qt and which `.github/workflows/ci.yml` also sets for the whole job. On Linux the Qt wheels need native libraries that a bare runner does not carry (`libegl1`, `libgl1`, `libglib2.0-0`, `libfontconfig1`, `libxkbcommon-x11-0`, the `libxcb-*` pieces), so the pipeline installs them in a step before the dependencies: without them importing `PyQt6.QtWidgets` fails with `libEGL.so.1: cannot open shared object file`. A host that still cannot load Qt must not abort the gate: the modules that build widgets (`test_workbench_shell.py`, `test_workbench_layout.py`) wrap their Qt imports in a module level `pytest.skip` naming the failure, and the two modules that need Qt only at one point (`test_workbench_paths.py`, `test_workbench_offline_guard.py`) ask for `gui.app` and `gui.theme` inside the tests that use them, so the filesystem tests and every source scan of the offline gate run even where Qt is unusable.
-`test_workbench_profile.py` covers the profile (defaults, overrides, switched off features, bad files, discovery) and YAML topologies; `test_workbench_isolation.py` covers section 16.2; `test_workbench_shell.py` covers the six modules, their routes and the parse request rule; `test_workbench_chat.py` covers the chat module (discovery, answer parsing, saved history, the query plan and the worker end to end against stub tools that answer, fail and hang); `test_workbench_layout.py` covers section 16.7.
+`test_workbench_profile.py` covers the profile (defaults, overrides, switched off features, bad files, discovery) and YAML topologies; `test_workbench_isolation.py` covers section 8.2; `test_workbench_shell.py` covers the six modules, their routes and the parse request rule; `test_workbench_chat.py` covers the chat module (discovery, answer parsing, saved history, the query plan and the worker end to end against stub tools that answer, fail and hang); `test_workbench_layout.py` covers section 8.7.
 
-### 16.7 Liquid panels, node cards and view navigation
+### 8.7 Liquid panels, node cards and view navigation
 
 The room a module shows is shared out, never fixed by a `setFixedHeight`.
 
@@ -1459,9 +1480,9 @@ The room a module shows is shared out, never fixed by a `setFixedHeight`.
 
 ---
 
-## 17. Mathematical Problem Topology (`datasets/math`)
+## 9. Mathematical Problem Topology (`datasets/math`)
 
-### 17.1 What it is and where it lives
+### 9.1 What it is and where it lives
 
 One arithmetic and algebra question answered by seven agents: `formalizer_a` and `formalizer_b` read
 the sentence independently, `solver_a` and `solver_b` answer it, `verifier` and `adversary` judge the
@@ -1475,7 +1496,7 @@ The same content is published as a dataset split at
 folder README, which is what the reference in `tests/test_decide_rule.py` resolves against, and gains
 three sections of its own (the two corpus files, rights, citation).
 
-### 17.2 Sentence families and dispatch
+### 9.2 Sentence families and dispatch
 
 Seventeen sentence kinds, one family each, behind a lazy registry: `family_of(kind)` and
 `all_kinds()` in `lgmath/families.py`, with the steps shared by several families collected in
@@ -1485,16 +1506,16 @@ and `|` (emitted as `dvd`), matrix literals `[[1,2],[3,4]]`, and the grammar gai
 and `row` nodes. Column vectors `[1, 2]` and the terms `dot u v` and `matvec M v` were added later
 without a new kind: they expand into sums and products in `tree.expand_term`, so `evaluate`, `prove`,
 `solve` and `optimize` all see them, and a bare vector is not a scalar term. Three more commands
-`maxflow`, `reduce`, `sos` bring three new kinds, and they are documented in section 17.7.
+`maxflow`, `reduce`, `sos` bring three new kinds, and they are documented in section 9.7.
 `problems/corpus.jsonl` holds 220 problems with the fields `expect`, `gold`, `id`, `kind`, `text`, and
 splits into 178 `VERIFIED`, 21 `SINGLE_PROVER`, 21 `UNKNOWN`. A second corpus,
-`problems/shortcuts.jsonl`, holds 92 `evaluate` rows whose label is the mental route of section 17.6
+`problems/shortcuts.jsonl`, holds 92 `evaluate` rows whose label is the mental route of section 9.6
 rather than a verdict: 84 routed rows, six per technique, and 8 rows on which the layer abstains. Linear
 programs join their constraints with `and`: a comma is a parse error, not a separator. An exponent of
 zero is the constant 1 in both SMT emitters, which is what the shipped `tests/test_zero_exponent.py`
 locks; Z3 5.3.3 leaves `(^ x 0.0)` unconstrained at `x = 0`, so the convention is the emitters' job.
 
-### 17.3 The decision rule and its monotonicity invariant
+### 9.3 The decision rule and its monotonicity invariant
 
 `decide` in `lgmath/agents.py` is a pure function of the dossier, which is what lets the driver
 recompute a verdict from a transcript it did not write. A solver answer is kept when every checker
@@ -1516,9 +1537,9 @@ verdicts, 178 `VERIFIED` and 21 `SINGLE_PROVER`, so strictness costs no availabi
 errors that the adversary relaxation cost once are a historical measurement of the rule that shipped with
 the families, not of the rule in this code.
 
-### 17.4 Numbers measured on this checkout
+### 9.4 Numbers measured on this checkout
 
-The ablation of section 17.3 was regenerated in this checkout over the **199** supported problems of the
+The ablation of section 9.3 was regenerated in this checkout over the **199** supported problems of the
 corpus (the `unsupported` rows are excluded) and covers **12 agent configurations**: with no faults every
 configuration answers all 199 correctly, and from 5 agents on 178 come back `VERIFIED` and 21
 `SINGLE_PROVER`. Under single faults the 3 agent configuration produced **56** silent errors in 724
@@ -1532,7 +1553,7 @@ experiments that produce **110** silent errors in 796 activated runs, 107 of the
 
 The regeneration also produced a real finding: 10 silent errors at 4 agents, and the same 10 with the
 adversary removed, all on `maxflow` rows whose delivered answer carried an empty cut. The exact checker
-refused that certificate, the Z3 checker had never read it, and the rule of section 17.3 therefore handed
+refused that certificate, the Z3 checker had never read it, and the rule of section 9.3 therefore handed
 out `SINGLE_PROVER` for a wrong answer. The two checkers now decide the same ground statement (weak
 duality: the delivered flow is admissible, the delivered side separates source from sink, its capacity is
 compared with the claimed value, and no rival flow beats it), an ill formed cut is refused before any SMT
@@ -1548,10 +1569,10 @@ The bundle suite gives **2687 passed**, in 70.4 s run from inside `datasets/math
 repository root as `python -m pytest datasets/math/tests -q`. Copied outside the repository it gives
 **2676 passed and 1 skipped** in 57.5 s: the eleven end to end tests need the orchestrator package,
 nothing else does. Of those 2687 tests, 1745 belong to the three files of the mental shortcut layer
-described in section 17.6. The repository suite is unaffected by any of it, because
+described in section 9.6. The repository suite is unaffected by any of it, because
 `testpaths` in `pyproject.toml` stays `["tests"]`.
 
-### 17.5 Repository integration notes
+### 9.5 Repository integration notes
 
 The tools and tests of the folder resolve `src/` by walking up the ancestors of their own file, so they
 run from either working directory; that probe replaced two hardcoded parent paths that broke when the
@@ -1574,7 +1595,7 @@ behind. The working copy under
 `datasets/math` also carries its own local git repository (branch `master`, no remote), which is where
 a change inside the folder is committed while the repository of the project keeps ignoring the folder.
 
-### 17.6 Mental shortcuts: a teaching layer on the evaluate path
+### 9.6 Mental shortcuts: a teaching layer on the evaluate path
 
 `lgmath/shortcuts.py` answers a different question from the rest of the folder: not whether an answer is
 right but how the same calculation is carried in the head. It is a generator of worked routes and never a
@@ -1664,7 +1685,7 @@ the corpus cannot drift away from the code that produced it. What the layer deli
 syntax (percentages, decimal literals, summation signs would touch both parsers, the grammars and the
 `unsupported` threshold, so the techniques that need them are not implemented) and add evidence.
 
-### 17.7 Answers that carry their own proof: networks, lattices, quadratic forms
+### 9.7 Answers that carry their own proof: networks, lattices, quadratic forms
 
 Three kinds were added after the shortcut layer, each with a library module, a family module and a test
 file of its own: `lgmath/flow.py` with `lgmath/fam_flow.py`, `lgmath/lattice.py` with
