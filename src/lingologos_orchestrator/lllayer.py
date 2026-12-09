@@ -31,10 +31,10 @@ from .lllayer_repl import run_interactive_repl
 # always reached them through lllayer.
 from .node_reply import (
     NO_ASSERTIONS_STATUS,
-    check_assertion_status,
+    check_assertion_status,  # noqa: F401 - re-export, see the comment above
     generate_node_response,
     load_seed_payload,
-    run_constrained_ast_decoding,
+    run_constrained_ast_decoding,  # noqa: F401 - re-export, see the comment above
 )
 
 #: Line protocol of the resident node mode enabled by --serve. The wrapper answers one request
