@@ -790,15 +790,17 @@ space separator, `-inf` on every inadmissible logit with admissible scores untou
 probability mass outside the allowed set, and hard errors on a narrower logits vector or a missing
 alphabet symbol.
 
-The node wrapper adds `tests/test_lllayer_text_routing.py` (19 tests): the generic alphabet with and
+The node wrapper adds `tests/test_lllayer_text_routing.py` (27 tests): the generic alphabet with and
 without the modifier word, the parity between the turn harness and the query path, the topology
 binding read from `config/topology.json`, mention order deciding which endpoint is the source,
 refusal of a route a restricted routing matrix does not declare, refusal of a sentence naming one node
-only, a corpus sentence decoded into a stream the algebra automaton revalidates symbol by symbol, the
+only, the `--route` edge ride whose sentence names nothing and whose refusal lists the declared
+routes, a corpus sentence decoded into a stream the algebra automaton revalidates symbol by symbol, the
 package that reports what a folder is missing, and the command line contract checked in a separate
 interpreter: tree output, the envelope that comes back when an envelope was piped in, the dataset
-report, `--show-topology`, exit code 2 with a single English line on stderr and empty stdout, and the
-turn path unchanged when no query flag is present.
+report, `--show-topology`, exit code 2 with a single English line on stderr and empty stdout, the
+query that needs no `--node-id`, the turn that still does, the stderr warning of the silent generic
+fallback, and the turn path unchanged when no query flag is present.
 
 The hardware track adds two suites and one helper. `tests/asic_reference_model.py` is not a test file:
 it is an independent model of the chip, with its own dot product, its own `GF(2^8)` arithmetic over
@@ -1181,8 +1183,8 @@ When encountering a node whose semantic salience is not essential (such as `OPTI
 - **C-FFI Kernel (`src/lingologos_orchestrator/native/masker.cpp`)**: Exports `masker_init`, `masker_update_allowed`, `masker_apply_in_place`, and `masker_free`. Reuses contiguous RAM float buffer across steps with zero allocations inside the loop.
 - **Python Bridge (`src/lingologos_orchestrator/lllayer_masker.py`)**: `NativeASTLogitsProcessor` manages C pointers, zero-copy contiguous numpy array pass-through, and graceful fallback to numpy in memory.
 - **Incremental Engine (`src/lingologos_orchestrator/lllayer_engine.py`)**: `IncrementalASTEngine` drives step-by-step decoding, AST stack tracking, and subtree pruning triggers.
-- **Routing Core (`src/lingologos_orchestrator/lllayer_text.py`)**: `route_text` selects the grammar source (built-in alphabet, declared topology, trained package), scores the tokens the sentence actually mentions, decodes under the mask, and verifies the result. Section 7.8 states the invariants.
-- **CLI Flag (`lllayer`)**: `--constrained-decoding` activates the in-memory AST-guided logits masker for node execution. `--data` and `--data-file` activate the text query path of section 7.8.
+- **Routing Core (`src/lingologos_orchestrator/lllayer_text.py`)**: `route_text` selects the grammar source (built-in alphabet, declared topology, trained package), scores the tokens the sentence actually mentions, decodes under the mask, and verifies the result. `route_topology_edge` is the same topology route with the endpoints taken from the caller instead of from the sentence. Section 7.8 states the invariants.
+- **CLI Flag (`lllayer`)**: `--constrained-decoding` activates the in-memory AST-guided logits masker for node execution. `--data` and `--data-file` activate the text query path of section 7.8, `--route SOURCE TARGET` rides a declared edge without naming it in the sentence, and `--show-topology` prints the declared binding. `--node-id` is mandatory in turn mode only.
 
 ### 7.5 Host Support for the Masking Kernel
 
@@ -1377,6 +1379,23 @@ when an envelope came in and a human readable report otherwise; `--format tree` 
 which is the form meant for scripts. `--show-topology` prints the binding as JSON: session id,
 declared nodes, the routing matrix as adjacency, and the `TOPOLOGY_CTRL` register of section 6.3.
 
+**Riding a declared edge without naming it (`--route`).** The topology route of the table above asks
+the sentence itself to name a source and a destination, which is the right rule for a natural sentence
+and friction for a script that already knows the edge it wants. `--route SOURCE TARGET` together with
+`--topology-config` and `--data` calls `route_topology_edge`, which takes both endpoints from the
+command line: the grounding check of the four checks below is replaced by the caller, the declaration
+check still applies (an unknown node or an undeclared edge raises `TextRoutingError` and lists the
+declared routes), and the decoded tree must name exactly the requested pair. The evidence carries
+`routeSource: "command line (--route)"`. `--route` without `--topology-config`, or with `--grammar`
+neither `auto` nor `topology`, exits with code 2 and one English line on stderr.
+
+**The honest fallback.** With `--grammar auto` the resolution order of the table ends in the generic
+alphabet, and a query that passes `--model-package`, `--dataset-root`, `--node-dir` or
+`--topology-config` but finds nothing usable there would decode silently through the built-in
+alphabet. The fallback stays valid, but the CLI now prints one warning line on stderr naming the
+built-in generic grammar, so the choice is never invisible. A query with no path flags keeps the
+silent generic route, because there nothing was asked for.
+
 `tests/test_lllayer_text_routing.py` locks all of this: the three routes, the two refusal messages,
 mention order, the envelope round trip through `Envelope.from_dict`, and the fact that the turn path
 still replies exactly as before when no `--data` flag is present.
@@ -1384,12 +1403,14 @@ still replies exactly as before when no `--data` flag is present.
 **Which arguments query mode actually needs.** `--node-dir` stays mandatory in turn mode, because
 `generate_node_response` reads `seed_payload.json` and any recorded `turn_<n>_payload.json` from that
 folder. In query mode it is optional: the grammar source is a release package, a topology file, or the
-alphabet built into the wrapper, so none of them needs a node folder, and only `--node-id` is required
-to sign an envelope answer. A missing `--node-dir` in turn mode exits with code 2 through the argument
-parser, before any process work starts. `tests/test_lllayer_query_without_node_dir.py` (6 tests) locks
-both halves of that rule: three queries with no folder at all, the envelope identity fields they still
-carry, the refusal of a turn without a folder, and the fact that a `--data-file` written by a Windows
-editor starts without its byte order mark, so the same sentence decodes to the same tree either way.
+alphabet built into the wrapper, so none of them needs a node folder. `--node-id` follows the same
+rule: turn mode signs every envelope with it and the argument parser exits with code 2 without it,
+while a query needs no identity at all and defaults the sender to `query` when an envelope answer is
+requested. A missing `--node-dir` in turn mode exits with code 2 through the argument parser, before
+any process work starts. `tests/test_lllayer_query_without_node_dir.py` (6 tests) locks both halves
+of that rule: three queries with no folder at all, the envelope identity fields they still carry, the
+refusal of a turn without a folder, and the fact that a `--data-file` written by a Windows editor
+starts without its byte order mark, so the same sentence decodes to the same tree either way.
 
 ---
 

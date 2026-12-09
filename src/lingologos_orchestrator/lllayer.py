@@ -17,9 +17,12 @@ from .topology_ctrl import TopologyCtrlRegister
 from .lllayer_text import (
     GRAMMAR_AUTO,
     GRAMMAR_CHOICES,
+    GRAMMAR_GENERIC,
+    GRAMMAR_TOPOLOGY,
     load_topology_binding,
     render_report,
     route_text,
+    route_topology_edge,
 )
 
 #: Line protocol of the resident node mode enabled by --serve. The wrapper answers one request
@@ -220,15 +223,22 @@ def text_query_envelope(
     return envelope
 
 
-def run_text_query(args, node_dir: Path, topology_ctrl: TopologyCtrlRegister) -> int:
+def run_text_query(args, node_dir: Path, topology_ctrl: TopologyCtrlRegister, node_id: str) -> int:
     """Handles a --data query: one sentence in, one validated syntax tree out."""
-    query_text = args.data
-    if query_text is None and args.data_file:
+    if args.data is not None and args.data_file:
+        print("lllayer: use either --data or --data-file, not both", file=sys.stderr)
+        return 2
+    if args.data is not None:
+        query_text = args.data
+    elif args.data_file:
         data_path = Path(args.data_file)
         if not data_path.is_file():
             print("lllayer: text file not found: " + str(data_path), file=sys.stderr)
             return 2
         query_text = data_path.read_text(encoding="utf-8-sig")
+    else:
+        print("lllayer: --route needs --data or --data-file with the sentence to route", file=sys.stderr)
+        return 2
 
     incoming_envelope: Optional[Envelope] = None
     if not sys.stdin.isatty():
@@ -241,19 +251,50 @@ def run_text_query(args, node_dir: Path, topology_ctrl: TopologyCtrlRegister) ->
         output_shape = "envelope" if incoming_envelope is not None else "report"
 
     try:
-        result = route_text(
-            query_text,
-            grammar=args.grammar,
-            topology_config=Path(args.topology_config) if args.topology_config else None,
-            model_package=Path(args.model_package) if args.model_package else None,
-            dataset_root=Path(args.dataset_root) if args.dataset_root else None,
-            node_dir=node_dir,
-            device=args.device,
-            max_steps=args.max_decode_steps,
-        )
+        if args.route is not None:
+            # --route names the declared edge on the command line, so the sentence does not
+            # have to mention the two nodes: the endpoints come from the caller.
+            source, target = args.route
+            if not args.topology_config:
+                print("lllayer: --route needs --topology-config PATH with the declared topology", file=sys.stderr)
+                return 2
+            if args.grammar not in (GRAMMAR_AUTO, GRAMMAR_TOPOLOGY):
+                print("lllayer: --route needs --grammar auto or topology, not " + args.grammar, file=sys.stderr)
+                return 2
+            result = route_topology_edge(
+                query_text,
+                load_topology_binding(Path(args.topology_config)),
+                source,
+                target,
+            )
+        else:
+            result = route_text(
+                query_text,
+                grammar=args.grammar,
+                topology_config=Path(args.topology_config) if args.topology_config else None,
+                model_package=Path(args.model_package) if args.model_package else None,
+                dataset_root=Path(args.dataset_root) if args.dataset_root else None,
+                node_dir=node_dir,
+                device=args.device,
+                max_steps=args.max_decode_steps,
+            )
     except (OrchestratorError, OSError) as error:
         print("lllayer: " + str(error), file=sys.stderr)
         return 2
+
+    # The auto grammar silently falls back to the built-in alphabet when the given paths hold
+    # nothing more specific. The fallback stays valid, but the user asked for something with
+    # the paths, so the choice is reported on stderr instead of passing unnoticed.
+    if (
+        args.grammar == GRAMMAR_AUTO
+        and result.grammar == GRAMMAR_GENERIC
+        and (args.model_package or args.dataset_root or args.node_dir or args.topology_config)
+    ):
+        print(
+            "lllayer: warning: no trained package or usable topology at the given paths; "
+            "routed with the built-in generic grammar",
+            file=sys.stderr,
+        )
 
     # A decoded tree may hold non-ASCII payload tokens, so the console is set to UTF-8.
     try:
@@ -266,7 +307,7 @@ def run_text_query(args, node_dir: Path, topology_ctrl: TopologyCtrlRegister) ->
     elif output_shape == "json":
         print(json.dumps(result.to_dict(), indent=2))
     elif output_shape == "envelope":
-        envelope = text_query_envelope(args.node_id, topology_ctrl, result, incoming_envelope)
+        envelope = text_query_envelope(node_id, topology_ctrl, result, incoming_envelope)
         print(json.dumps(envelope.to_dict(), indent=2))
     else:
         print(render_report(result))
@@ -406,9 +447,24 @@ def serve_turn_mode(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="LingoLOGOS CLI Process Wrapper (lllayer) for isolated node execution."
+        description="LingoLOGOS CLI Process Wrapper (lllayer) for isolated node execution.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "examples:\n"
+            "  # one-shot text query through the built-in alphabet (no node id needed)\n"
+            "  lllayer --data \"riorganizza la sessione\" --format tree\n"
+            "\n"
+            "  # list the declared nodes and routes of a topology, then ride one of them\n"
+            "  lllayer --topology-config datasets/genesis/topology.json --show-topology\n"
+            "  lllayer --data \"quanto fa 1/2 + 1/3\" --grammar topology \\\n"
+            "      --topology-config datasets/genesis/topology.json \\\n"
+            "      --route domain_math reader_b\n"
+            "\n"
+            "  # node turn mode: the orchestrator pipes one envelope on stdin\n"
+            "  lllayer --node-id agente_alfa --role proponent --node-dir datasets/agente_alfa\n"
+        ),
     )
-    parser.add_argument("--node-id", required=True, help="Arbitrary node identifier.")
+    parser.add_argument("--node-id", default=None, help="Arbitrary node identifier (required in turn mode; text queries default to \"query\").")
     parser.add_argument("--role", default="node", help="Role of the node (e.g. proponent, opponent, validator).")
     parser.add_argument("--node-dir", default=None, help="Path to the node dataset directory (required by turn mode).")
     parser.add_argument("--hardware-node-id", type=int, default=0, help="Physical node ID from strapping pins (0..15).")
@@ -418,6 +474,13 @@ def main() -> int:
     parser.add_argument("--constrained-decoding", action="store_true", help="Enable in-memory AST-guided logits masker decoding.")
     parser.add_argument("--data", type=str, default=None, help="Text to route into a syntax tree (query mode, no envelope reply needed).")
     parser.add_argument("--data-file", type=str, default=None, help="Path of a UTF-8 text file holding the text to route.")
+    parser.add_argument(
+        "--route",
+        nargs=2,
+        metavar=("SOURCE", "TARGET"),
+        default=None,
+        help="Ride the declared topology edge SOURCE -> TARGET without requiring the sentence to name the nodes (needs --topology-config).",
+    )
     parser.add_argument(
         "--grammar",
         choices=list(GRAMMAR_CHOICES),
@@ -442,9 +505,17 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    node_id = args.node_id
+    query_mode = (
+        args.data is not None
+        or args.data_file is not None
+        or args.route is not None
+        or args.show_topology
+    )
+    if not query_mode and args.node_id is None:
+        # Turn mode signs every envelope with the node id, so it stays mandatory there.
+        parser.error("the following arguments are required: --node-id (turn mode)")
+    node_id = args.node_id or "query"
     role = args.role
-    query_mode = args.data is not None or args.data_file is not None or args.show_topology
     if args.node_dir is None and not query_mode:
         # Turn mode always reads seed_payload.json, so the folder stays mandatory there.
         parser.error("the following arguments are required: --node-dir")
@@ -488,8 +559,8 @@ def main() -> int:
         print(json.dumps(declaration, indent=2))
         return 0
 
-    if args.data is not None or args.data_file is not None:
-        return run_text_query(args, node_dir, topology_ctrl)
+    if args.data is not None or args.data_file is not None or args.route is not None:
+        return run_text_query(args, node_dir, topology_ctrl, node_id)
 
     # Turn mode: --node-dir was validated above and is therefore present here.
     assert node_dir is not None

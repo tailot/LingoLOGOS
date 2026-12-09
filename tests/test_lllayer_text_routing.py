@@ -27,6 +27,7 @@ from lingologos_orchestrator.lllayer_text import (
     mentioned_nodes,
     resolve_model_package,
     route_text,
+    route_topology_edge,
     skeleton_of_parentheses,
     validate_parentheses,
 )
@@ -168,6 +169,45 @@ def test_topology_route_refuses_a_sentence_naming_one_node():
             topology_config=TOPOLOGY_FILE,
         )
     assert "naming a source and a destination is required" in str(refused.value)
+
+
+def test_topology_edge_route_needs_no_naming_in_the_sentence():
+    """--route takes the endpoints from the command line, so the sentence stays free."""
+    binding = load_topology_binding(TOPOLOGY_FILE)
+    source = next(node for node in binding.node_ids if binding.adjacency.get(node))
+    target = binding.adjacency[source][0]
+    result = route_topology_edge("una frase qualsiasi che non nomina i nodi", binding, source, target)
+    assert result.grammar == GRAMMAR_TOPOLOGY
+    assert result.valid is True
+    assert result.evidence["route"] == {"source": source, "target": target, "declared": True}
+    assert result.evidence["routeSource"] == "command line (--route)"
+    validate_parentheses(result.tree)
+
+
+def test_topology_edge_route_refuses_an_unknown_node():
+    """An endpoint the topology never declares is refused before any decoding runs."""
+    binding = load_topology_binding(TOPOLOGY_FILE)
+    with pytest.raises(TextRoutingError) as refused:
+        route_topology_edge("frase qualsiasi", binding, "nodo_inesistente", "altro")
+    assert "does not declare the node" in str(refused.value)
+
+
+def test_topology_edge_route_refuses_an_undeclared_route(tmp_path):
+    """The reverse direction of a declared edge is still not a declared edge."""
+    config = {
+        "sessionId": "lingologos-test-01",
+        "maxTurns": 4,
+        "terminationCondition": "Z3_SAT_CONVERGENCE_OR_UNSAT_BREAKER",
+        "instances": [{"id": "alfa", "executable": "lllayer"}, {"id": "beta", "executable": "lllayer"}],
+        "routingMatrix": [{"from": "alfa", "to": ["beta"]}],
+    }
+    path = tmp_path / "one_way.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    binding = load_topology_binding(path)
+    assert binding.route_exists("alfa", "beta")
+    with pytest.raises(TextRoutingError) as refused:
+        route_topology_edge("frase qualsiasi", binding, "beta", "alfa")
+    assert "does not declare the route" in str(refused.value)
 
 
 def test_topology_mentions_are_scanned_in_order():
@@ -339,3 +379,63 @@ def test_cli_envelope_mode_is_unchanged_by_the_query_flags():
     assert reply["sender"] == "agente_alfa"
     assert "agente_alfa" in reply["payload"]["abstractSyntaxTree"]
     assert skeleton_of_parentheses(reply["payload"]["abstractSyntaxTree"]).startswith("(")
+
+
+def test_cli_query_mode_needs_no_node_id():
+    """A text query is not a turn: the node id stays optional outside turn mode."""
+    process = run_lllayer(["--data", "notifica l utente", "--format", "tree"])
+    assert process.returncode == 0, process.stderr
+    assert process.stdout.strip() == "( Transition StateA StateB )"
+
+
+def test_cli_route_flag_rides_a_declared_edge_without_naming_nodes():
+    """--route removes the naming requirement: the sentence never mentions the endpoints."""
+    binding = load_topology_binding(TOPOLOGY_FILE)
+    source = next(node for node in binding.node_ids if binding.adjacency.get(node))
+    target = binding.adjacency[source][0]
+    process = run_lllayer(
+        [
+            "--data", "quanto fa 1/2 + 1/3",
+            "--grammar", "topology",
+            "--topology-config", "config/topology.json",
+            "--route", source, target,
+            "--format", "json",
+        ]
+    )
+    assert process.returncode == 0, process.stderr
+    report = json.loads(process.stdout)
+    assert report["grammar"] == "topology"
+    assert report["evidence"]["route"] == {"source": source, "target": target, "declared": True}
+    assert report["evidence"]["routeSource"] == "command line (--route)"
+    validate_parentheses(report["tree"])
+
+
+def test_cli_route_without_topology_config_is_refused():
+    process = run_lllayer(["--data", "frase qualsiasi", "--route", "alfa", "beta"])
+    assert process.returncode == 2
+    assert process.stdout == ""
+    assert "--route needs --topology-config" in process.stderr
+
+
+def test_cli_auto_grammar_warns_when_nothing_more_specific_is_available():
+    """The generic fallback of --grammar auto is reported, never silent."""
+    process = run_lllayer(
+        [
+            "--data", "notifica l utente",
+            "--node-dir", "datasets/agente_alfa",
+            "--format", "tree",
+        ]
+    )
+    assert process.returncode == 0, process.stderr
+    assert process.stdout.strip() == "( Transition StateA StateB )"
+    assert "built-in generic grammar" in process.stderr
+
+
+def test_cli_turn_mode_still_requires_a_node_id():
+    """Making --node-id optional for queries never weakens the turn protocol."""
+    process = run_lllayer(
+        ["--role", "proponent", "--node-dir", "datasets/agente_alfa"],
+        stdin_text=json.dumps(BASE_ENVELOPE),
+    )
+    assert process.returncode == 2
+    assert "--node-id" in process.stderr

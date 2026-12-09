@@ -421,6 +421,12 @@ pip install -e ".[publish]"   # only needed to upload a release, adds huggingfac
 pip install -e ".[gui]"       # only needed for the desktop workbench of section 8, adds PyQt6 and PyYAML
 ```
 
+`pip install -e .` installs the console scripts `lllayer` and `lingologos-orchestrator`, so the
+commands of the following sections run under their bare names. Without an install step the same
+commands run as `PYTHONPATH=src python3 -m lingologos_orchestrator.lllayer` and
+`PYTHONPATH=src python3 -m lingologos_orchestrator.cli`; `lllayer --help` prints ready-to-run
+examples of every mode.
+
 ### End-to-End Synthesis and Artifact Export
 To train the parser on Dyck-2, compute metrics, export grammar artifacts, and run formal verification:
 ```bash
@@ -788,6 +794,11 @@ lllayer --node-id agente_alfa --node-dir datasets/agente_alfa \
 lllayer --node-id agente_alfa --node-dir datasets/agente_alfa \
   --topology-config config/topology.json --show-topology
 
+# --route: ride a declared edge directly, the sentence never has to name the nodes
+lllayer --topology-config config/topology.json \
+  --data "manda il rapporto" --route agente_alfa arbitro_logico --format tree
+( Transition agente_alfa arbitro_logico )
+
 # dataset: an example track publishes trained weights; any corpus language in, validated tree out
 lllayer --node-id agente_alfa --node-dir datasets/agente_alfa \
   --dataset-root datasets/<track> \
@@ -803,12 +814,17 @@ With no `--grammar` the order is: the package named by `--model-package`, a pack
 `--node-dir`, `--topology-config`, then the generic alphabet. `--grammar generic|topology|dataset`
 forces one and refuses instead of falling back. `--node-dir` is mandatory in turn mode, which reads
 `seed_payload.json` from it, and optional in query mode: when the grammar source is a package or a
-topology file the node folder plays no part, and only `--node-id` is needed to sign the answer. The bracket algebra automaton of
+topology file the node folder plays no part. `--node-id` is mandatory in turn mode only, because
+every envelope it signs carries it; a query needs no identity at all and defaults the sender to
+`query`. When `--grammar auto` finds nothing usable at the given `--model-package`, `--dataset-root`,
+`--node-dir` or `--topology-config` paths it falls back to the generic alphabet and says so on
+stderr, so the choice is never invisible. The bracket algebra automaton of
 `src/neuro_symbolic/masking.py` feeds its admissible token ids into the same in-place masking kernel
 of `--constrained-decoding`, so an illegal skeleton or an undeclared route cannot be sampled at all:
 a route the routing matrix does not declare never enters the mask. After decoding the tree is checked
 again for well-formedness, for grounding (every non structural symbol must appear in the sentence,
-matched in accent-insensitive form), and for declaration. A refusal exits with code 2, prints one
+matched in accent-insensitive form; the two endpoints of `--route` are the exception, the command line
+provides them), and for declaration. A refusal exits with code 2, prints one
 English line on stderr listing the declared alternatives, and prints nothing on stdout. `--format
 tree` is the scripting form, `--format report|json` print the evidence (mentioned symbols with their
 positions, candidate routes, the decoded route, package statistics), and when an envelope is piped on

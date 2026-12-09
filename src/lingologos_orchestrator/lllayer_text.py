@@ -479,6 +479,92 @@ def route_topology_text(text: str, binding: TopologyBinding) -> RoutedTree:
     )
 
 
+def route_topology_edge(
+    text: str,
+    binding: TopologyBinding,
+    source: str,
+    target: str,
+) -> RoutedTree:
+    """Route one sentence along a declared edge named on the command line.
+
+    Unlike :func:`route_topology_text` the sentence does not have to name the two nodes: the
+    endpoints come from the caller, which removes the naming requirement for users who already
+    know the edge they want. The edge must be declared by the topology, and the tree is decoded
+    and verified exactly as the mentioned route is.
+    """
+    if source not in binding.node_ids:
+        raise TextRoutingError(
+            "the topology does not declare the node " + source
+            + ". Declared nodes: " + ", ".join(binding.node_ids)
+        )
+    if not binding.route_exists(source, target):
+        raise TextRoutingError(
+            "the topology does not declare the route " + source + " -> " + target
+            + ". Declared routes: " + ", ".join(binding.routes())
+        )
+
+    folded = fold_text(text)
+    grammar, token_to_id, id_to_token = topology_grammar(binding, [source], {source: [target]})
+    mentioned: Dict[int, int] = {}
+    found_mentions: List[Tuple[str, int]] = []
+    for node_id in (source, target):
+        positions = [
+            folded.find(variant)
+            for variant in name_variants(node_id, binding.node_ids)
+            if folded.find(variant) >= 0
+        ]
+        if positions:
+            position = min(positions)
+            mentioned[token_to_id[node_id]] = position
+            found_mentions.append((node_id, position))
+    found_mentions.sort(key=lambda pair: pair[1])
+    modifier_position = first_mention(MODIFIER_WORDS, folded)
+    if modifier_position >= 0:
+        mentioned[token_to_id[MODIFIER_TOKEN]] = modifier_position
+
+    scores = evidence_scores(token_to_id, folded, mentioned, vocab_size=len(token_to_id))
+    runner = LexicalRunnerModel(
+        vocab_size=len(token_to_id),
+        token_to_id=token_to_id,
+        id_to_token=id_to_token,
+        scores=scores,
+    )
+    tree, steps = run_engine_session(grammar, runner, prompt=text)
+    validate_parentheses(tree)
+
+    words = tree.split()
+    if TRANSITION_TOKEN not in words or len(words) < 4:
+        raise TextRoutingError("the decoded routing tree is incomplete: " + tree)
+    decoded_source = words[words.index(TRANSITION_TOKEN) + 1]
+    decoded_target = words[words.index(TRANSITION_TOKEN) + 2]
+    if (decoded_source, decoded_target) != (source, target):
+        raise TextRoutingError(
+            "the decoded tree names " + decoded_source + " -> " + decoded_target
+            + ", which is not the requested route " + source + " -> " + target
+        )
+
+    return RoutedTree(
+        grammar=GRAMMAR_TOPOLOGY,
+        tree=tree,
+        skeleton=skeleton_of_parentheses(tree),
+        symbols=words,
+        steps=steps,
+        evidence={
+            "text": text,
+            "sessionId": binding.session_id,
+            "topologySource": binding.source_path,
+            "routeSource": "command line (--route)",
+            "mentionedNodes": [
+                {"node": node_id, "position": position} for node_id, position in found_mentions
+            ],
+            "candidateRoutes": [source + " -> " + target],
+            "modifierMentioned": modifier_position >= 0,
+            "route": {"source": source, "target": target, "declared": True},
+        },
+        valid=True,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Dataset route: trained weights plus the bracket algebra automaton
 # ---------------------------------------------------------------------------
