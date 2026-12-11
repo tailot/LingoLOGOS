@@ -802,14 +802,15 @@ report, `--show-topology`, exit code 2 with a single English line on stderr and 
 query that needs no `--node-id`, the turn that still does, the stderr warning of the silent generic
 fallback, and the turn path unchanged when no query flag is present.
 
-The interactive session adds `tests/test_lllayer_repl.py` (20 tests): the routed session with the
+The interactive session adds `tests/test_lllayer_repl.py` (22 tests): the routed session with the
 topology banner, the `/routes` and `/nodes` listings, the refusal that suggests the closest declared
 name, the runtime `/format` switch, the clean exit on end of stdin, the unknown command that keeps the
 session serving, the help listing, the generic session without a topology, the missing topology refused
 before the first sentence, the five `/reply` tests (the routed target envelope, its JSON shape, the
 honest refusal without a route, the explicit node answered before any route, the usage error), the
-three `/ask` tests (the usage error, the honest refusal on a topology that declares no gateway, and the
-real genesis answer `5/6` shown in-process), and the two gate tests: piped stdin without `--interactive`
+four `/ask` tests (the usage error, the honest refusal on a topology that declares no gateway, the
+real genesis answer `5/6` shown in-process, and the optional language prefix answered end to end), the
+language-prefix parsing unit test, and the two gate tests: piped stdin without `--interactive`
 never opens the REPL, and `--one-shot` keeps the classic query behaviour.
 
 The in-process gateway bridge adds `tests/test_gateway_bridge.py` (10 tests, one of them `slow`): nine
@@ -1496,6 +1497,15 @@ session: it asks the *gateway bundle* a question and shows the answer its engine
 example `quanto fa 1/2 + 1/3` returns `5/6 (= 0.833333333333)` with the verdict the bundle reached. The
 bridge lives in `src/lingologos_orchestrator/gateway_bridge.py` and answers one question without
 launching a single process and without naming a single bundle.
+
+**The optional language prefix.** `/ask [lang:] <question>` names the language the question travels in:
+`/ask en: what is the square root of 625` is read with the English lexicon of the bundle and returns
+`25`. The prefix is two or three letters and a colon; the code goes to the bridge, which already carried
+a `lang` parameter to the bundle's `pipeline.run`, and from there to the readers. Without the prefix the
+question travels in the gateway default (`it`), so every unprefixed ask keeps its old behaviour byte for
+byte and every bundle that accepts `lang` keeps its contract. No list of varieties is hardcoded in
+`src/`: a code the gateway does not read comes back as that bundle's own honest verdict, never as a
+crash.
 
 **Discovery by capability, never by name.** Nothing in `src/` hardcodes a dataset, a package or a domain.
 The topology JSON declares the executables of its instances; the first one is resolved against the

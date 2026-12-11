@@ -224,7 +224,20 @@ def test_repl_reply_rejects_extra_arguments():
 def test_repl_ask_without_a_question_reports_usage():
     result = session(["/ask", "/esc"])
     assert result.returncode == 0
-    assert "usage: /ask <question>" in result.stderr
+    assert "usage: /ask [lang:] <question>" in result.stderr
+
+
+def test_split_ask_lang_reads_the_optional_prefix():
+    from lingologos_orchestrator.lllayer_repl import split_ask_lang
+
+    # Two or three letters, a colon, then the question: the code is lowercased.
+    assert split_ask_lang("en: what is the square root of 625") == (
+        "en", "what is the square root of 625")
+    assert split_ask_lang("ZH: 1 + 1") == ("zh", "1 + 1")
+    # Without the prefix the question travels unchanged in the default language.
+    assert split_ask_lang("quanto fa 1/2 + 1/3") == ("it", "quanto fa 1/2 + 1/3")
+    # A longer word is no prefix at all: it stays part of the question.
+    assert split_ask_lang("alpha: beta") == ("it", "alpha: beta")
 
 
 def test_repl_ask_on_a_topology_without_a_gateway_is_refused_honestly():
@@ -253,6 +266,24 @@ def test_repl_ask_shows_the_real_genesis_answer():
     # The discovery report goes to stderr, and the engine really answered in-process.
     assert "carries the capability" in result.stderr
     assert "answered in-process via the package pipeline.run of math" in result.stderr
+
+
+@pytest.mark.skipif(
+    not GENESIS_TOPOLOGY_FILE.is_file(),
+    reason="the genesis bundle is not committed: datasets/ stays out of git by policy",
+)
+def test_repl_ask_accepts_an_optional_language_prefix():
+    result = run_lllayer(
+        ["--interactive", "--topology-config", str(GENESIS_TOPOLOGY_FILE)],
+        stdin_text="/ask en: what is the square root of 625\n/esc\n",
+    )
+    assert result.returncode == 0
+    # The prefix names the language; the question behind it is answered as usual.
+    assert "gateway answer" in result.stdout
+    assert "state: ANSWERED" in result.stdout
+    assert "25" in result.stdout
+    # The English question was read with the English lexicon, not the Italian one.
+    assert "NOT_UNDERSTOOD" not in result.stdout
 
 
 # ---------------------------------------------------------------------------

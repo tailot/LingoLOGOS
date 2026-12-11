@@ -19,10 +19,12 @@ on the assertions that reached it, so a free sentence is honestly reported as
 
 The /ask command is the other half of a session: it asks the gateway bundle of
 the loaded topology a question in this process and shows the real answer the
-engines computed. An engine is called in-process when the bundle offers a way
-that carries the direct verdict shape, and through the bundled subprocess ask
-otherwise; the report of the session says which of the two served (see
-:mod:`lingologos_orchestrator.gateway_bridge`).
+engines computed. An optional ``<lang>:`` prefix names the language the
+question travels in; without it the question keeps the gateway default, so an
+unprefixed ask behaves exactly as before. An engine is called in-process when
+the bundle offers a way that carries the direct verdict shape, and through the
+bundled subprocess ask otherwise; the report of the session says which of the
+two served (see :mod:`lingologos_orchestrator.gateway_bridge`).
 """
 
 import difflib
@@ -31,7 +33,7 @@ import re
 import sys
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from .schema import Envelope, OrchestratorError, Payload, SMTConstraints, VolatileState
 from .lllayer_text import (
@@ -53,17 +55,43 @@ PROMPT = "> "
 
 #: One line per internal command, shown by /help.
 HELP_LINES = (
-    "/help           show this help",
-    "/routes         list the declared routes of the loaded topology",
-    "/nodes          list the declared node ids",
-    "/reply [node]   show the envelope the target node answers with",
-    "/ask <question> ask the gateway a question and show the engine answer",
-    "/format SHAPE   switch the answer shape: tree, report or json",
-    "/esc            leave the session (end of stdin and Ctrl+C do the same)",
-    "any other line  a sentence to route through the loaded grammar",
+    "/help                   show this help",
+    "/routes                 list the declared routes of the loaded topology",
+    "/nodes                  list the declared node ids",
+    "/reply [node]           show the envelope the target node answers with",
+    "/ask [lang:] <question> ask the gateway a question and show the engine answer",
+    "/format SHAPE           switch the answer shape: tree, report or json",
+    "/esc                    leave the session (end of stdin and Ctrl+C do the same)",
+    "any other line          a sentence to route through the loaded grammar",
 )
 
 FORMAT_CHOICES = ("tree", "report", "json")
+
+#: The optional language prefix of /ask: two or three letters, a colon, then the
+#: question ("/ask en: what is the square root of 625"). Which languages a
+#: gateway reads is the bundle's own knowledge, so the code is passed through as
+#: written and an unknown one comes back as that bundle's honest verdict, never
+#: as a crash: no list of varieties is hardcoded in src/.
+LANG_PREFIX = re.compile(r"^([A-Za-z]{2,3}):\s*(\S.*)$")
+
+#: The language a question travels in when the line carries no prefix. It matches
+#: the gateway bridge default, so an unprefixed /ask keeps its old behaviour.
+DEFAULT_ASK_LANG = "it"
+
+
+def split_ask_lang(text: str) -> Tuple[str, str]:
+    """The language an /ask line names and the question behind it.
+
+    The prefix is two or three letters followed by a colon; without it the
+    question travels in :data:`DEFAULT_ASK_LANG`. The parse never fails: a line
+    that does not carry the shape is the question itself, in the default
+    language, exactly as before this prefix existed.
+    """
+    stripped = text.strip()
+    match = LANG_PREFIX.match(stripped)
+    if match:
+        return match.group(1).lower(), match.group(2).strip()
+    return DEFAULT_ASK_LANG, stripped
 
 
 def node_name_suggestions(line: str, binding: TopologyBinding) -> List[str]:
@@ -296,7 +324,7 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
             if command == "/ask":
                 parts = line.split(None, 1)
                 if len(parts) < 2 or not parts[1].strip():
-                    print("lllayer: usage: /ask <question>", file=sys.stderr)
+                    print("lllayer: usage: /ask [lang:] <question>", file=sys.stderr)
                     continue
                 if not args.topology_config:
                     print("lllayer: /ask needs --topology-config PATH: the gateway comes "
@@ -317,10 +345,13 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
                 # Routing facts land in the report while the session runs: print the
                 # new lines once the question has been answered.
                 reported = len(gateway.report)
-                question = parts[1].strip()
+                # The optional "<lang>:" prefix names the language the question
+                # travels in; without it the gateway default serves, so an
+                # unprefixed ask keeps its old behaviour.
+                lang, question = split_ask_lang(parts[1])
                 started = time.time()
                 try:
-                    outcome = gateway.run(question)
+                    outcome = gateway.run(question, lang=lang)
                 except Exception as error:
                     print("lllayer: the gateway session failed: " + type(error).__name__
                           + ": " + str(error), file=sys.stderr)

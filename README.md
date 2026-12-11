@@ -861,6 +861,12 @@ gateway answer (direct path, 0.12 s):
   state: ANSWERED   engine: VERIFIED   assurance: 2/2   engine_assurance: 3
   engine: math direct answered in-process via the package pipeline.run of math
 
+> /ask en: what is the square root of 625
+gateway answer (direct path, 0.14 s):
+  reply: the engine answered: 25
+  state: ANSWERED   engine: VERIFIED   assurance: 2/2   engine_assurance: 3
+  engine: math direct answered in-process via the package pipeline.run of math
+
 > /routes
 intake            -> closer
 reader_a          -> intake
@@ -882,7 +888,10 @@ so the honest verdict is `no_assertions`; the node never fabricates a SAT verdic
 `/ask` is the other half of a session: it asks the gateway bundle a question and shows the answer its
 engines really computed, found by capability and not by name, answered in-process when the bundle's
 adapter folder allows it and through the bundled subprocess ask otherwise — `--no-gateway-inline` keeps
-every ask the subprocess. Section 7.8 of `doc/TECHNICAL_DOCUMENTATION.md` states the invariants and the
+every ask the subprocess. An optional `<lang>:` prefix names the language the question travels in
+(`/ask en: what is the square root of 625`); without it the gateway default serves, so an unprefixed
+ask keeps its old behaviour and a code the bundle does not read comes back as its honest verdict.
+Section 7.8 of `doc/TECHNICAL_DOCUMENTATION.md` states the invariants and the
 measured commands, and section 7.10 states the gateway bridge: its capability contract, its shape guard
 and its honest fallback.
 
