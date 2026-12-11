@@ -287,6 +287,126 @@ def test_repl_ask_accepts_an_optional_language_prefix():
 
 
 # ---------------------------------------------------------------------------
+# The default gateway: /ask without a topology is served by the built-in engines
+# ---------------------------------------------------------------------------
+def test_default_gateway_extracts_only_real_expressions():
+    from lingologos_orchestrator.default_gateway import candidates
+
+    # The extraction reads symbols: spoken forms are rewritten, then the run of
+    # math tokens is what the evaluator sees.
+    assert candidates("quanto fa 1/2 + 1/3") == ["1/2+1/3"]
+    assert candidates("square root of 625") == ["sqrt(625)"]
+    assert candidates("50% of 200") == ["(50/100)*200"]
+    # A bare number in an unrelated sentence is never an expression.
+    assert candidates("HTTP 404 not found") == []
+    assert candidates("the value of x is unknown") == []
+
+
+def test_default_gateway_answers_exact_arithmetic():
+    from lingologos_orchestrator.default_gateway import DefaultGateway
+
+    gateway = DefaultGateway()
+    outcome = gateway.run("quanto fa 1/2 + 1/3")
+    assert outcome["path"] == "direct"
+    assert outcome["final"]["state"] == "ANSWERED"
+    assert outcome["final"]["answer"] == "5/6 (= 0.833333333333)"
+    assert outcome["final"]["engine_status"] == "VERIFIED"
+    assert outcome["final"]["assurance"] == 2
+    assert outcome["final"]["domain"] == "math"
+    assert outcome["detected"] is True
+
+    # Precedence, parentheses, powers and the spoken forms all serve.
+    assert gateway.run("what is 2 + 3 * 4")["final"]["answer"] == "14"
+    assert gateway.run("(2 + 3) * 4")["final"]["answer"] == "20"
+    assert gateway.run("2^10")["final"]["answer"] == "1024"
+    assert gateway.run("sqrt(625)")["final"]["answer"] == "25"
+    assert gateway.run("square root of 625")["final"]["answer"] == "25"
+    assert gateway.run("radice quadrata di 625")["final"]["answer"] == "25"
+    assert gateway.run("50% of 200")["final"]["answer"] == "100"
+    assert gateway.run("50% di 200")["final"]["answer"] == "100"
+    assert gateway.run("2^-1")["final"]["answer"] == "1/2 (= 0.500000000000)"
+
+
+def test_default_gateway_marks_approximate_answers():
+    from lingologos_orchestrator.default_gateway import DefaultGateway
+
+    gateway = DefaultGateway()
+    outcome = gateway.run("sqrt(2)")
+    assert outcome["final"]["state"] == "ANSWERED"
+    assert outcome["final"]["engine_status"] == "PARTIAL"
+    assert outcome["final"]["assurance"] == 1
+    # An approximate answer says so, never a silent rounding.
+    assert outcome["final"]["answer"].endswith("(approximate)")
+    assert "approximate" in outcome["reply"]
+
+
+def test_default_gateway_refuses_what_it_cannot_serve():
+    from lingologos_orchestrator.default_gateway import DefaultGateway
+
+    gateway = DefaultGateway()
+    for question in ("hello world", "HTTP 404", "qual e il senso della vita"):
+        outcome = gateway.run(question)
+        assert outcome["final"]["state"] == "NOT_UNDERSTOOD"
+        assert outcome["detected"] is False
+
+
+def test_default_gateway_reports_an_expression_without_a_value():
+    from lingologos_orchestrator.default_gateway import DefaultGateway
+
+    gateway = DefaultGateway()
+    division = gateway.run("quanto fa 1/0")
+    assert division["final"]["state"] == "NOT_ANSWERABLE"
+    assert "division by zero" in division["reply"]
+    root = gateway.run("sqrt(-4)")
+    assert root["final"]["state"] == "NOT_ANSWERABLE"
+    assert "negative" in root["reply"]
+
+
+def test_default_gateway_checks_smt_blocks_with_the_builtin_verifier():
+    from lingologos_orchestrator.default_gateway import DefaultGateway
+
+    gateway = DefaultGateway()
+    sat = gateway.run("(declare-const x Int) (assert (> x 2)) (check-sat)")
+    assert sat["final"]["state"] == "ANSWERED"
+    assert sat["final"]["answer"] == "SAT"
+    assert sat["final"]["domain"] == "logic"
+
+    unsat = gateway.run("(declare-const x Int) (assert (> x 5)) (assert (< x 2)) (check-sat)")
+    assert unsat["final"]["answer"] == "UNSAT"
+
+    # The prose around the block is ignored by the balanced scan.
+    prose = gateway.run("is it satisfiable: (declare-const y Int) (assert true) (check-sat)")
+    assert prose["final"]["answer"] == "SAT"
+
+
+def test_repl_banner_announces_the_default_gateway_without_a_topology():
+    result = run_lllayer(["--interactive"], stdin_text="/esc\n")
+    assert result.returncode == 0
+    assert "/ask is served by the built-in default gateway" in result.stdout
+
+
+def test_repl_ask_without_a_topology_is_served_by_the_default_gateway():
+    result = run_lllayer(
+        ["--interactive"], stdin_text="/ask quanto fa 1/2 + 1/3\n/esc\n")
+    assert result.returncode == 0
+    assert "gateway answer" in result.stdout
+    assert "5/6 (= 0.833333333333)" in result.stdout
+    assert "state: ANSWERED" in result.stdout
+    # The engines served in-process and the session names the gateway honestly.
+    assert "answered in-process" in result.stdout
+    assert "built-in default gateway" in result.stdout
+    assert "default gateway: no topology declared" in result.stderr
+
+
+def test_repl_default_gateway_refuses_a_non_question():
+    result = run_lllayer(["--interactive"], stdin_text="/ask hello world\n/esc\n")
+    assert result.returncode == 0
+    assert "gateway answer" in result.stdout
+    assert "NOT_UNDERSTOOD" in result.stdout
+    assert "no arithmetic expression or SMT-LIB block" in result.stdout
+
+
+# ---------------------------------------------------------------------------
 # The gate: scripted launches never see the REPL
 # ---------------------------------------------------------------------------
 BASE_ENVELOPE = {

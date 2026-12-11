@@ -25,6 +25,13 @@ unprefixed ask behaves exactly as before. An engine is called in-process when
 the bundle offers a way that carries the direct verdict shape, and through the
 bundled subprocess ask otherwise; the report of the session says which of the
 two served (see :mod:`lingologos_orchestrator.gateway_bridge`).
+
+A session that declared no topology has no bundle to discover, and /ask serves
+it through the built-in default gateway instead: :mod:`lingologos_orchestrator.
+default_gateway` evaluates the arithmetic and SMT-LIB questions such a session
+can still serve and refuses everything else honestly. A declared topology with
+its own gateway always takes over, and a topology whose discovery fails is
+refused as before, never silently served by the fallback.
 """
 
 import difflib
@@ -48,6 +55,7 @@ from .lllayer_text import (
 )
 from .node_reply import NO_ASSERTIONS_STATUS, generate_node_response
 from .gateway_bridge import GatewayBridge, GatewayBridgeError
+from .default_gateway import DefaultGateway
 
 #: Prompt shown at the REPL. It is printed only on a real terminal, so a
 #: scripted session that pipes its lines gets clean answer-only output.
@@ -145,7 +153,8 @@ def print_banner(binding: Optional[TopologyBinding], grammar: str, output_format
             + ", " + str(len(binding.routes())) + " declared routes"
         )
     else:
-        print("no topology loaded: /routes and /nodes need --topology-config PATH")
+        print("no topology loaded: /routes and /nodes need --topology-config PATH; "
+              "/ask is served by the built-in default gateway")
     print("commands: /help /routes /nodes /reply /ask /format /esc")
 
 
@@ -260,13 +269,15 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
                 continue
             if command == "/routes":
                 if binding is None:
-                    print("lllayer: no topology loaded: start with --topology-config PATH", file=sys.stderr)
+                    print("lllayer: no topology loaded: start with --topology-config PATH "
+                          "(/ask works through the built-in default gateway)", file=sys.stderr)
                 else:
                     print_routes(binding)
                 continue
             if command == "/nodes":
                 if binding is None:
-                    print("lllayer: no topology loaded: start with --topology-config PATH", file=sys.stderr)
+                    print("lllayer: no topology loaded: start with --topology-config PATH "
+                          "(/ask works through the built-in default gateway)", file=sys.stderr)
                 else:
                     for node_id in binding.node_ids:
                         print(node_id)
@@ -326,22 +337,26 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
                 if len(parts) < 2 or not parts[1].strip():
                     print("lllayer: usage: /ask [lang:] <question>", file=sys.stderr)
                     continue
-                if not args.topology_config:
-                    print("lllayer: /ask needs --topology-config PATH: the gateway comes "
-                          "from the topology", file=sys.stderr)
-                    continue
                 if gateway is None:
-                    try:
-                        gateway = GatewayBridge(
-                            args.topology_config,
-                            inline=not getattr(args, "no_gateway_inline", False),
-                        )
-                        gateway.open()
-                    except GatewayBridgeError as error:
-                        print("lllayer: " + str(error), file=sys.stderr)
-                        continue
-                    for entry in gateway.report:
-                        print("lllayer: " + entry, file=sys.stderr)
+                    if args.topology_config:
+                        try:
+                            gateway = GatewayBridge(
+                                args.topology_config,
+                                inline=not getattr(args, "no_gateway_inline", False),
+                            )
+                            gateway.open()
+                        except GatewayBridgeError as error:
+                            print("lllayer: " + str(error), file=sys.stderr)
+                            continue
+                        for entry in gateway.report:
+                            print("lllayer: " + entry, file=sys.stderr)
+                    else:
+                        # No topology declared: the built-in default gateway serves
+                        # the session instead, and a topology declared later still
+                        # takes over when the session restarts with it.
+                        gateway = DefaultGateway()
+                        for entry in gateway.report:
+                            print("lllayer: " + entry, file=sys.stderr)
                 # Routing facts land in the report while the session runs: print the
                 # new lines once the question has been answered.
                 reported = len(gateway.report)

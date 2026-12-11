@@ -802,16 +802,19 @@ report, `--show-topology`, exit code 2 with a single English line on stderr and 
 query that needs no `--node-id`, the turn that still does, the stderr warning of the silent generic
 fallback, and the turn path unchanged when no query flag is present.
 
-The interactive session adds `tests/test_lllayer_repl.py` (22 tests): the routed session with the
+The interactive session adds `tests/test_lllayer_repl.py` (31 tests): the routed session with the
 topology banner, the `/routes` and `/nodes` listings, the refusal that suggests the closest declared
 name, the runtime `/format` switch, the clean exit on end of stdin, the unknown command that keeps the
 session serving, the help listing, the generic session without a topology, the missing topology refused
 before the first sentence, the five `/reply` tests (the routed target envelope, its JSON shape, the
 honest refusal without a route, the explicit node answered before any route, the usage error), the
-four `/ask` tests (the usage error, the honest refusal on a topology that declares no gateway, the
-real genesis answer `5/6` shown in-process, and the optional language prefix answered end to end), the
-language-prefix parsing unit test, and the two gate tests: piped stdin without `--interactive`
-never opens the REPL, and `--one-shot` keeps the classic query behaviour.
+five `/ask` tests (the usage error, the honest refusal on a topology that declares no gateway, the
+real genesis answer `5/6` shown in-process, the optional language prefix answered end to end, and the
+language-prefix parsing unit test), the nine default gateway tests of section 7.11 (the expression
+extraction, the exact arithmetic, the marked approximation, the honest refusal, the expression without
+a value, the SMT-LIB block checked by the built-in verifier, and the three REPL-level tests), and the
+two gate tests: piped stdin without `--interactive` never opens the REPL, and `--one-shot` keeps the
+classic query behaviour.
 
 The in-process gateway bridge adds `tests/test_gateway_bridge.py` (10 tests, one of them `slow`): nine
 fast tests drive a fake bundle built in a temporary folder that carries the capability contract and
@@ -1452,7 +1455,9 @@ topology negotiation, and in REPL mode neither `--node-id` nor `--node-dir` is r
 
 **Session contract.** The banner names the requested grammar, the answer shape and, when
 `--topology-config` loads, the session id with the node and route counts; a topology that does not
-load is a start-up error (one English line on stderr, exit code 2) rather than a per-line one. The
+load is a start-up error (one English line on stderr, exit code 2) rather than a per-line one. When
+no topology is declared the banner says `/ask` is served by the built-in default gateway (section
+7.11). The
 internal commands are `/help`, `/routes` (the declared edges, aligned), `/nodes` (the declared ids),
 `/reply` (the envelope the target node answers with, below), `/ask` (the real answer of the gateway
 bundle, section 7.10),
@@ -1486,9 +1491,9 @@ REPL: keeping the generator inside the REPL would have closed the import cycle. 
 argument is optional — an abstract topology node with no dataset folder skips the pre-recorded turn
 payload lookup and gets the deterministic answer.
 
-`tests/test_lllayer_repl.py` (20 tests) locks all of this, including the five `/reply` tests, the three
-`/ask` tests of section 7.10, and the two gate tests that a piped envelope still answers as an envelope
-and that `--one-shot` keeps the one-shot output.
+`tests/test_lllayer_repl.py` (31 tests) locks all of this, including the five `/reply` tests, the
+`/ask` tests of section 7.10, the nine default gateway tests of section 7.11, and the two gate tests
+that a piped envelope still answers as an envelope and that `--one-shot` keeps the one-shot output.
 
 ### 7.10 The In-Process Gateway Bridge: `/ask`
 
@@ -1515,7 +1520,9 @@ is probed against the capability contract `GATEWAY_CAPABILITY = ("pipeline.run",
 "bridge.ask", "bridge.verdict_of", "bridge.ADAPTERS")`. The first package that carries the whole contract
 is the gateway of this topology; when none does, `GatewayBridgeError` names the folder it walked up from
 and the session keeps serving. A relative executable that resolves nowhere is walked from anyway, so the
-refusal is honest rather than a crash.
+refusal is honest rather than a crash. When the session declares no topology at all the walk never runs:
+the built-in default gateway of section 7.11 serves `/ask` instead, and a topology that is declared but
+whose discovery fails is still refused as before, never silently served by the fallback.
 
 **The inline dispatcher.** With inline on (the default), `open()` wraps the bundle's `bridge.ask` for the
 session. Every ask of the `direct` path first tries the in-process ways the adapter folder offers, in the
@@ -1547,6 +1554,49 @@ subprocess ask return the same `status`, `assurance`, `answer_text` and `problem
 The contract a new standalone bundle must satisfy to be discovered by this bridge: the package layout, the
 adapter table, the verdict shape and the verification checklist are specified in section 10, the author
 guide for a genesis-like dataset.
+
+### 7.11 The Built-in Default Gateway: `/ask` Without a Topology
+
+A session started without `--topology-config` has no bundle to discover, and `/ask` used to refuse it
+with one line on stderr. `src/lingologos_orchestrator/default_gateway.py` is the fallback the REPL
+resorts to in exactly that case, and one resolution rule is the whole policy: no topology declared, the
+built-in gateway serves; a topology declared with its own gateway always takes over; a topology whose
+discovery fails is refused as before, never silently served by the fallback.
+
+**What it serves.** Exact arithmetic first. The question is rewritten where spoken forms carry meaning
+no symbol can show (`square root of 625` and `radice quadrata di 625` become `sqrt(625)`, `50% of 200`
+and `50% di 200` become `(50/100)*200`), then the runs of math tokens are extracted — a run qualifies
+only when it holds a number and at least one operator or the `sqrt` word, so a bare number in an
+unrelated sentence is never answered — and the first run that parses is evaluated exactly over
+`fractions.Fraction`: integers, decimals, fractions, `+ - * / ^`, parentheses, unary signs, `sqrt` and
+percents. A square root whose parts are not both perfect squares, or a power with a non-integer
+exponent, comes back as a float marked `(approximate)` with `engine_status: PARTIAL` and assurance 1,
+never as a silent rounding. SMT-LIB comes next: declarations and assertions are collected by a balanced
+scan that ignores the prose around them, and checked by the repository own Z3 verifier — the one that
+runs the formal SMT verification of section 5.3 — imported lazily, so a plain arithmetic question never
+pays the solver import. Everything else is `NOT_UNDERSTOOD`, and an expression that parses but has no
+value (division by zero, a square root of a negative number, a negative base with a fractional
+exponent) is `NOT_ANSWERABLE` with the reason stated.
+
+**Shape compatibility.** The gateway exposes the same surface the REPL uses for any gateway:
+`run(question, lang)` returns the outcome dict the answer printer consumes (`question`, `path`,
+`reply`, `final`, `detected`), `report` carries the session and per-ask notes, and `inlined` says the
+engines served in-process, so `print_gateway_answer` is untouched and a default gateway answer prints
+exactly like a bundle answer. The engines are symbolic, so the optional `<lang>:` prefix is accepted
+for shape compatibility and never changes what is computed; the verdict states come from the same
+vocabulary a bundle uses (`ANSWERED`, `NOT_UNDERSTOOD`) plus the one honest `NOT_ANSWERABLE` of its
+own.
+
+**What it is not.** It is not a bundle: it names no dataset, carries no adapter table and is not found
+by the capability walk of section 7.10. Capability-never-names holds, because the fallback is selected
+by the resolution rule above and not by a registry. The assurance ceiling is 2, the same a bundle
+direct path carries with a single reader and a single engine.
+
+`tests/test_lllayer_repl.py` locks all of this with nine tests: the extraction rules, the exact
+arithmetic including the spoken forms, the marked approximation, the honest refusal, the expressions
+without a value, the SMT-LIB block checked by the built-in verifier (SAT, UNSAT and the prose around
+the block), and the three REPL-level tests (the banner announcement, the served answer end to end and
+the refused non-question).
 
 ---
 

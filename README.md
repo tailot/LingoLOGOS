@@ -890,10 +890,15 @@ engines really computed, found by capability and not by name, answered in-proces
 adapter folder allows it and through the bundled subprocess ask otherwise — `--no-gateway-inline` keeps
 every ask the subprocess. An optional `<lang>:` prefix names the language the question travels in
 (`/ask en: what is the square root of 625`); without it the gateway default serves, so an unprefixed
-ask keeps its old behaviour and a code the bundle does not read comes back as its honest verdict.
+ask keeps its old behaviour and a code the bundle does not read comes back as its honest verdict. A
+session started without `--topology-config` has no bundle to discover, and there `/ask` is served by
+the built-in default gateway: it evaluates the arithmetic (`quanto fa 1/2 + 1/3` answers
+`5/6 (= 0.833333333333)`, exact over fractions, approximations always marked) and the SMT-LIB blocks
+(`(declare-const x Int) (assert (> x 2)) (check-sat)` answers `SAT`) of the question, and refuses
+everything else honestly; a declared topology with its own gateway always takes over.
 Section 7.8 of `doc/TECHNICAL_DOCUMENTATION.md` states the invariants and the
-measured commands, and section 7.10 states the gateway bridge: its capability contract, its shape guard
-and its honest fallback.
+measured commands, section 7.10 states the gateway bridge: its capability contract, its shape guard
+and its honest fallback, and section 7.11 states the default gateway.
 
 ---
 
