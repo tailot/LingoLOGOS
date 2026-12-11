@@ -802,7 +802,7 @@ report, `--show-topology`, exit code 2 with a single English line on stderr and 
 query that needs no `--node-id`, the turn that still does, the stderr warning of the silent generic
 fallback, and the turn path unchanged when no query flag is present.
 
-The interactive session adds `tests/test_lllayer_repl.py` (46 tests): the routed session with the
+The interactive session adds `tests/test_lllayer_repl.py` (51 tests): the routed session with the
 topology banner, the `/routes` and `/nodes` listings, the refusal that suggests the closest declared
 name, the runtime `/format` switch, the clean exit on end of stdin, the unknown command that keeps the
 session serving, the help listing, the generic session without a topology, the missing topology refused
@@ -817,7 +817,9 @@ a value, the SMT-LIB block checked by the built-in verifier, and the three REPL-
 receipt tests of section 7.10 (the stable copyable block, the receipt on an answered ask, the receipt
 in JSON format, and the receipt on a refusal), the eight history tests (the record-and-export unit, the
 history empty at first, the listing of routes and asks, `/again` replaying a route, `/again` replaying
-an ask, `/again` with nothing to repeat, the JSON Lines export and its usage error), and the two gate
+an ask, `/again` with nothing to repeat, the JSON Lines export and its usage error), the five micro-UX
+tests (the completion stems, the closest-command hint, the unknown command that suggests the closest
+one, the plain hint when none is near, and the help examples), and the two gate
 tests: piped stdin without
 `--interactive` never opens the REPL, and `--one-shot` keeps the classic query behaviour.
 
@@ -1508,11 +1510,22 @@ the record out as JSON Lines, one object per line. The history lives in the sess
 persisted on its own: keeping a session log is the user's to decide, and the tool only writes it when
 asked to. The record lives in `src/lingologos_orchestrator/session_history.py`.
 
-`tests/test_lllayer_repl.py` (46 tests) locks all of this, including the five `/reply` tests, the
+**The refusals teach.** The session's three small kindnesses. A mistyped command comes back with the
+internal command it most likely meant — `difflib.get_close_matches` against the one command list,
+cutoff 0.6, and a token far from every command keeps the plain `try /help` hint — so a typo costs one
+retype instead of a look-up in the help. `/help` shows a block of generic examples under the command
+list, so a first session sees the shape of the commands; no example names a dataset, a package or a
+node. And Tab completes the commands on terminals whose host Python carries `readline`: the wiring is
+guarded (`enable_command_completion` returns false when the module is missing or the build rejects the
+binding), so a platform without it simply runs without completion, never the worse. The command list
+itself is one tuple, `INTERNAL_COMMANDS`, from which the banner, the completion and the closest-command
+hint all draw, so the three can never drift apart.
+
+`tests/test_lllayer_repl.py` (51 tests) locks all of this, including the five `/reply` tests, the
 `/ask` tests of section 7.10, the nine default gateway tests of section 7.11, the three `/status`
-tests, the four answer receipt tests of section 7.10, the eight history tests of this section, and the
-two gate tests that a piped envelope still answers as an envelope and that `--one-shot` keeps the
-one-shot output.
+tests, the four answer receipt tests of section 7.10, the eight history tests of this section, the five
+micro-UX tests, and the two gate tests that a piped envelope still answers as an envelope and that
+`--one-shot` keeps the one-shot output.
 
 ### 7.10 The In-Process Gateway Bridge: `/ask`
 

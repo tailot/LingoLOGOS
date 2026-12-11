@@ -575,6 +575,57 @@ def test_repl_export_without_a_path_shows_usage():
 
 
 # ---------------------------------------------------------------------------
+# Micro UX: completions, closest-command hints, help examples
+# ---------------------------------------------------------------------------
+def test_command_completions_offer_the_command_stems():
+    from lingologos_orchestrator.lllayer_repl import (
+        INTERNAL_COMMANDS,
+        command_completions,
+    )
+
+    assert command_completions("/st") == ["/status"]
+    # A stem that is a prefix of two commands offers both, in declaration order.
+    assert command_completions("/h") == ["/help", "/history"]
+    # A bare slash offers every command; a non-command stem offers nothing.
+    assert command_completions("/") == list(INTERNAL_COMMANDS)
+    assert command_completions("/zz") == []
+    assert command_completions("status") == []
+
+
+def test_closest_command_hints_the_nearest_spelling():
+    from lingologos_orchestrator.lllayer_repl import closest_command
+
+    assert closest_command("/stat") == "/status"
+    assert closest_command("/hist") == "/history"
+    # A token far from every command gets no hint at all.
+    assert closest_command("/foo") == ""
+    assert closest_command("/zzzz") == ""
+
+
+def test_repl_unknown_command_suggests_the_closest_one():
+    result = session(["/stat", "/esc"])
+    assert result.returncode == 0
+    assert "unknown command: /stat" in result.stderr
+    assert "did you mean /status?" in result.stderr
+
+
+def test_repl_unknown_command_without_a_near_one_keeps_the_plain_hint():
+    result = session(["/zzzz", "/esc"])
+    assert result.returncode == 0
+    assert "unknown command: /zzzz" in result.stderr
+    assert "try /help" in result.stderr
+    assert "did you mean" not in result.stderr
+
+
+def test_repl_help_shows_examples():
+    result = session(["/help", "/esc"])
+    assert result.returncode == 0
+    assert "examples:" in result.stdout
+    assert "/ask 2+2" in result.stdout
+    assert "/export session.jsonl" in result.stdout
+
+
+# ---------------------------------------------------------------------------
 # The gate: scripted launches never see the REPL
 # ---------------------------------------------------------------------------
 BASE_ENVELOPE = {

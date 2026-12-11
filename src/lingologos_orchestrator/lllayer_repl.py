@@ -32,6 +32,10 @@ default_gateway` evaluates the arithmetic and SMT-LIB questions such a session
 can still serve and refuses everything else honestly. A declared topology with
 its own gateway always takes over, and a topology whose discovery fails is
 refused as before, never silently served by the fallback.
+
+The refusals teach their way back: a mistyped command comes back with the
+closest command it could have meant, and Tab completes the internal commands
+on terminals whose host Python carries readline.
 """
 
 import difflib
@@ -79,6 +83,27 @@ HELP_LINES = (
     "any other line          a sentence to route through the loaded grammar",
 )
 
+#: The internal commands, in the order the banner shows them. Tab completion
+#: and the closest-command hint both draw from this one list, so the banner,
+#: the help and the completion can never drift apart.
+INTERNAL_COMMANDS = (
+    "/help", "/routes", "/nodes", "/reply", "/ask", "/status",
+    "/history", "/again", "/export", "/format", "/esc",
+)
+
+#: The example lines /help shows under the command list, so a first session
+#: sees the shape of the commands. Every example is generic: no dataset,
+#: package or node name appears here.
+EXAMPLES = (
+    "",
+    "examples:",
+    "  /ask 2+2                  ask the gateway a question it can answer",
+    "  /ask en: what is 2+2      name the language the question travels in",
+    "  /status                   what this session loaded and which gateway serves /ask",
+    "  /history                  what this session routed and asked, in order",
+    "  /export session.jsonl     keep the session record as JSON Lines",
+)
+
 FORMAT_CHOICES = ("tree", "report", "json")
 
 #: The optional language prefix of /ask: two or three letters, a colon, then the
@@ -106,6 +131,56 @@ def split_ask_lang(text: str) -> Tuple[str, str]:
     if match:
         return match.group(1).lower(), match.group(2).strip()
     return DEFAULT_ASK_LANG, stripped
+
+
+def command_completions(text: str) -> List[str]:
+    """The internal commands that start with the token Tab is completing.
+
+    Only command tokens complete: a token without the leading slash, or one
+    that is not a prefix of any command, completes nothing.
+    """
+    if not text.startswith("/"):
+        return []
+    return [command for command in INTERNAL_COMMANDS if command.startswith(text)]
+
+
+def closest_command(command: str) -> str:
+    """The internal command closest to an unknown one, empty when none is near.
+
+    A mistyped command comes back with the spelling it most likely meant, so a
+    typo costs one retype instead of a look-up in the help. The cutoff is a
+    probe: a token far from every internal one gets no hint at all.
+    """
+    close = difflib.get_close_matches(command, INTERNAL_COMMANDS, n=1, cutoff=0.6)
+    return close[0] if close else ""
+
+
+def _completer(text: str, state: int):
+    """The readline callback: the state-th command match, None when exhausted."""
+    options = command_completions(text)
+    return options[state] if state < len(options) else None
+
+
+def enable_command_completion() -> bool:
+    """Wires Tab completion of the internal commands, when readline is there.
+
+    Completion is a convenience of a real terminal and needs the readline
+    module of the host Python, which is not present on every platform. When it
+    is missing the session simply runs without completion, never the worse and
+    never broken.
+    """
+    try:
+        import readline
+    except ImportError:
+        return False
+    try:
+        # Only spaces and tabs split words, so a command token keeps its slash.
+        readline.set_completer_delims(" \t")
+        readline.set_completer(_completer)
+        readline.parse_and_bind("tab: complete")
+    except (AttributeError, ValueError):  # pragma: no cover - depends on the host readline
+        return False
+    return True
 
 
 def node_name_suggestions(line: str, binding: TopologyBinding) -> List[str]:
@@ -161,7 +236,7 @@ def print_banner(binding: Optional[TopologyBinding], grammar: str, output_format
     else:
         print("no topology loaded: /routes and /nodes need --topology-config PATH; "
               "/ask is served by the built-in default gateway")
-    print("commands: /help /routes /nodes /reply /ask /status /history /again /export /format /esc")
+    print("commands: " + " ".join(INTERNAL_COMMANDS))
 
 
 def print_gateway_answer(outcome, gateway, seconds, output_format, lang):
@@ -253,6 +328,11 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
     output_format = args.format if args.format in FORMAT_CHOICES else "tree"
     show_prompt = sys.stdin.isatty()
     print_banner(binding, args.grammar, output_format)
+    if show_prompt:
+        # Tab completion of the commands is a terminal convenience: it wires
+        # itself when the host Python carries readline, and never fails the
+        # session when it does not.
+        enable_command_completion()
 
     warned_generic = False
     # The last routed line and its result, kept so /reply can answer the target node
@@ -288,6 +368,8 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
                 return 0
             if command == "/help":
                 for entry in HELP_LINES:
+                    print(entry)
+                for entry in EXAMPLES:
                     print(entry)
                 continue
             if command == "/routes":
@@ -483,7 +565,14 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
                     output_format = parts[1]
                     print("format: " + output_format)
                 continue
-            print("lllayer: unknown command: " + command + " (try /help)", file=sys.stderr)
+            # A mistyped command teaches its way back: when one internal command
+            # is close enough to be the obvious intent, the refusal names it.
+            hint = closest_command(command)
+            if hint:
+                print("lllayer: unknown command: " + command
+                      + " (did you mean " + hint + "? try /help)", file=sys.stderr)
+            else:
+                print("lllayer: unknown command: " + command + " (try /help)", file=sys.stderr)
             continue
 
         try:

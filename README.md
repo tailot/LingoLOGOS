@@ -902,7 +902,10 @@ session loaded and which gateway serves `/ask`, `/history` lists what the sessio
 order, `/again` repeats the last one and `/export PATH` keeps the record as JSON Lines, `/format tree|report|json` switches the answer shape
 at runtime, `/esc` (or end of stdin, or Ctrl+C) leaves
 with exit code 0, and a refused sentence comes back with a hint naming the closest declared node
-spelling, so a typo in one of ten node ids costs one retype instead of a guess. `/reply` shows the
+spelling, so a typo in one of ten node ids costs one retype instead of a guess; the refusals carry on
+to commands — a mistyped command comes back with the closest internal one it could have meant,
+`/help` shows generic examples, and Tab completes the commands wherever the host Python carries
+readline. `/reply` shows the
 other half of a routing: the envelope the target node really answers with — natural language, AST
 and the verdict computed on the assertions that reached it. A free sentence carries no assertions,
 so the honest verdict is `no_assertions`; the node never fabricates a SAT verdict nobody ran.
