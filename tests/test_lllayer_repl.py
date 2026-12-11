@@ -437,6 +437,56 @@ def test_repl_status_after_an_ask_names_the_gateway_that_served():
 
 
 # ---------------------------------------------------------------------------
+# The answer receipt: every /ask answer carries a copyable record
+# ---------------------------------------------------------------------------
+def test_answer_receipt_renders_a_stable_copyable_block():
+    from lingologos_orchestrator.answer_receipt import build_receipt, render_receipt
+    from lingologos_orchestrator.default_gateway import DefaultGateway
+
+    gateway = DefaultGateway()
+    outcome = gateway.run("quanto fa 1/2 + 1/3")
+    receipt = build_receipt(outcome, gateway.package_name, 0.123, "it")
+    assert receipt["question"] == "quanto fa 1/2 + 1/3"
+    assert receipt["answer"] == "5/6 (= 0.833333333333)"
+    assert receipt["state"] == "ANSWERED"
+    assert receipt["engine"] == "VERIFIED"
+    assert receipt["lang"] == "it"
+    assert receipt["gateway"] == "the built-in default gateway"
+    lines = render_receipt(receipt)
+    assert lines[0].startswith("--- answer receipt")
+    assert lines[-1].startswith("---")
+    # The keys print in the stable order the receipt promises, one per line.
+    order = [line.split(":")[0].strip() for line in lines[1:-1]]
+    assert order == ["question", "lang", "answer", "state",
+                     "engine", "assurance", "seconds", "gateway"]
+
+
+def test_repl_ask_carries_a_copyable_receipt():
+    result = run_lllayer(
+        ["--interactive"], stdin_text="/ask quanto fa 1/2 + 1/3\n/esc\n")
+    assert result.returncode == 0
+    assert "--- answer receipt" in result.stdout
+    assert "question:" in result.stdout
+    assert "5/6 (= 0.833333333333)" in result.stdout
+    assert "the built-in default gateway" in result.stdout
+
+
+def test_repl_ask_receipt_appears_in_json_format_too():
+    result = run_lllayer(
+        ["--interactive"], stdin_text="/format json\n/ask 2+2\n/esc\n")
+    assert result.returncode == 0
+    assert '"receipt"' in result.stdout
+    assert '"question": "2+2"' in result.stdout
+
+
+def test_repl_ask_refusal_still_carries_a_receipt():
+    result = run_lllayer(["--interactive"], stdin_text="/ask hello world\n/esc\n")
+    assert result.returncode == 0
+    assert "--- answer receipt" in result.stdout
+    assert "NOT_UNDERSTOOD" in result.stdout
+
+
+# ---------------------------------------------------------------------------
 # The gate: scripted launches never see the REPL
 # ---------------------------------------------------------------------------
 BASE_ENVELOPE = {

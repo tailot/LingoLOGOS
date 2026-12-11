@@ -860,6 +860,16 @@ gateway answer (direct path, 0.12 s):
   reply: Il motore ha risposto: 5/6 (= 0.833333333333)
   state: ANSWERED   engine: VERIFIED   assurance: 2/2   engine_assurance: 3
   engine: math direct answered in-process via the package pipeline.run of math
+--- answer receipt --------------------------------
+  question:  quanto fa 1/2 + 1/3
+  lang:      it
+  answer:    Il motore ha risposto: 5/6 (= 0.833333333333)
+  state:     ANSWERED
+  engine:    VERIFIED
+  assurance: 2
+  seconds:   0.12
+  gateway:   lingologos_gateway
+---------------------------------------------------
 
 > /ask en: what is the square root of 625
 gateway answer (direct path, 0.14 s):
@@ -897,6 +907,10 @@ the built-in default gateway: it evaluates the arithmetic (`quanto fa 1/2 + 1/3`
 `5/6 (= 0.833333333333)`, exact over fractions, approximations always marked) and the SMT-LIB blocks
 (`(declare-const x Int) (assert (> x 2)) (check-sat)` answers `SAT`) of the question, and refuses
 everything else honestly; a declared topology with its own gateway always takes over.
+Every `/ask` answer carries below it a copyable receipt — question, lang, answer, state, engine,
+assurance, seconds and gateway — between two dashed rules: a record, not a verdict, that prints for a
+refused question too and that `/format json` carries as the `receipt` key, so a whole exchange can be
+pasted into a report as it is.
 Section 7.8 of `doc/TECHNICAL_DOCUMENTATION.md` states the invariants and the
 measured commands, section 7.10 states the gateway bridge: its capability contract, its shape guard
 and its honest fallback, and section 7.11 states the default gateway.

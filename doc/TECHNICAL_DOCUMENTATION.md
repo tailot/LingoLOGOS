@@ -802,7 +802,7 @@ report, `--show-topology`, exit code 2 with a single English line on stderr and 
 query that needs no `--node-id`, the turn that still does, the stderr warning of the silent generic
 fallback, and the turn path unchanged when no query flag is present.
 
-The interactive session adds `tests/test_lllayer_repl.py` (34 tests): the routed session with the
+The interactive session adds `tests/test_lllayer_repl.py` (38 tests): the routed session with the
 topology banner, the `/routes` and `/nodes` listings, the refusal that suggests the closest declared
 name, the runtime `/format` switch, the clean exit on end of stdin, the unknown command that keeps the
 session serving, the help listing, the generic session without a topology, the missing topology refused
@@ -813,9 +813,10 @@ real genesis answer `5/6` shown in-process, the optional language prefix answere
 language-prefix parsing unit test), the nine default gateway tests of section 7.11 (the expression
 extraction, the exact arithmetic, the marked approximation, the honest refusal, the expression without
 a value, the SMT-LIB block checked by the built-in verifier, and the three REPL-level tests), the three
-`/status` tests (the status without a topology, with a topology, and after an ask), and the two gate
-tests: piped stdin without `--interactive` never opens the REPL, and `--one-shot` keeps the
-classic query behaviour.
+`/status` tests (the status without a topology, with a topology, and after an ask), the four answer
+receipt tests of section 7.10 (the stable copyable block, the receipt on an answered ask, the receipt
+in JSON format, and the receipt on a refusal), and the two gate tests: piped stdin without
+`--interactive` never opens the REPL, and `--one-shot` keeps the classic query behaviour.
 
 The in-process gateway bridge adds `tests/test_gateway_bridge.py` (10 tests, one of them `slow`): nine
 fast tests drive a fake bundle built in a temporary folder that carries the capability contract and
@@ -1493,10 +1494,10 @@ REPL: keeping the generator inside the REPL would have closed the import cycle. 
 argument is optional — an abstract topology node with no dataset folder skips the pre-recorded turn
 payload lookup and gets the deterministic answer.
 
-`tests/test_lllayer_repl.py` (34 tests) locks all of this, including the five `/reply` tests, the
+`tests/test_lllayer_repl.py` (38 tests) locks all of this, including the five `/reply` tests, the
 `/ask` tests of section 7.10, the nine default gateway tests of section 7.11, the three `/status`
-tests, and the two gate tests that a piped envelope still answers as an envelope and that `--one-shot`
-keeps the one-shot output.
+tests, the four answer receipt tests of section 7.10, and the two gate tests that a piped envelope still
+answers as an envelope and that `--one-shot` keeps the one-shot output.
 
 ### 7.10 The In-Process Gateway Bridge: `/ask`
 
@@ -1549,6 +1550,13 @@ domain asking another as a separate process) are the design of those bundles and
 subprocess ask leaves them, so "process-free" is the common case, not a promise. The verdict the bridge
 returns is never mutated; the provenance (which way served, in how long) lives in the bridge report and in
 the `/ask` output, not in the verdict.
+
+**The copyable receipt.** Every `/ask` answer carries, right below it, a fixed record built by
+`src/lingologos_orchestrator/answer_receipt.py`: question, lang, answer, state, engine, assurance, seconds
+and gateway, between two dashed rules. The block is a record, not a verdict: it restates the fields the
+answer printer already computed and never recomputes them, it prints for a refused question too, and
+`/format json` carries it as the `receipt` key of the same answer object. A user can copy the whole block
+into a report as it is.
 
 `tests/test_gateway_bridge.py` (10 tests, one `slow`) locks all of this against a fake bundle built in a
 temporary folder, and the slow golden test checks the real bundle: the in-process ask and the bundled

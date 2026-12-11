@@ -56,6 +56,7 @@ from .lllayer_text import (
 from .node_reply import NO_ASSERTIONS_STATUS, generate_node_response
 from .gateway_bridge import GatewayBridge, GatewayBridgeError
 from .default_gateway import DefaultGateway
+from .answer_receipt import build_receipt, render_receipt
 
 #: Prompt shown at the REPL. It is printed only on a real terminal, so a
 #: scripted session that pipes its lines gets clean answer-only output.
@@ -159,16 +160,20 @@ def print_banner(binding: Optional[TopologyBinding], grammar: str, output_format
     print("commands: /help /routes /nodes /reply /ask /status /format /esc")
 
 
-def print_gateway_answer(outcome, inlined, seconds, output_format):
-    """Prints the answer of one gateway session: the reply, the verdict, and the route.
+def print_gateway_answer(outcome, gateway, seconds, output_format, lang):
+    """Prints the answer of one gateway session: the reply, the verdict, the route.
 
     The route lines are the honest part: they name the way every engine that
     answered in-process was called, and say so when every ask ran the bundled
-    subprocess ask instead.
+    subprocess ask instead. The receipt appended at the end is the shareable
+    record built by answer_receipt.py; it restates these fields, never
+    recomputes them, and it prints for a refused question too.
     """
     final = outcome.get("final")
     if not isinstance(final, dict):
         final = {}
+    inlined = gateway.inlined
+    receipt = build_receipt(outcome, gateway.package_name, seconds, lang)
     if output_format == "json":
         route = {domain + " " + path: label for (domain, path), label in inlined.items()}
         print(json.dumps({
@@ -179,6 +184,7 @@ def print_gateway_answer(outcome, inlined, seconds, output_format):
             "in_process": route,
             "seconds": seconds,
             "detected": bool(outcome.get("detected")),
+            "receipt": receipt,
         }, indent=2))
         return
     print("gateway answer (" + str(outcome.get("path") or "direct") + " path, "
@@ -212,6 +218,8 @@ def print_gateway_answer(outcome, inlined, seconds, output_format):
         print("  engines: every ask ran the bundled subprocess ask")
     if outcome.get("detected"):
         print("  detected: the engines note findings about their own verdict")
+    for line in render_receipt(receipt):
+        print(line)
 
 
 def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
@@ -381,8 +389,8 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
                     continue
                 for entry in gateway.report[reported:]:
                     print("lllayer: " + entry, file=sys.stderr)
-                print_gateway_answer(outcome, gateway.inlined,
-                                     round(time.time() - started, 3), output_format)
+                print_gateway_answer(outcome, gateway,
+                                     round(time.time() - started, 3), output_format, lang)
                 continue
             if command == "/status":
                 print("lllayer session status:")
