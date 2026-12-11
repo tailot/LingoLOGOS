@@ -57,6 +57,7 @@ from .node_reply import NO_ASSERTIONS_STATUS, generate_node_response
 from .gateway_bridge import GatewayBridge, GatewayBridgeError
 from .default_gateway import DefaultGateway
 from .answer_receipt import build_receipt, render_receipt
+from .session_history import SessionHistory
 
 #: Prompt shown at the REPL. It is printed only on a real terminal, so a
 #: scripted session that pipes its lines gets clean answer-only output.
@@ -70,6 +71,9 @@ HELP_LINES = (
     "/reply [node]           show the envelope the target node answers with",
     "/ask [lang:] <question> ask the gateway a question and show the engine answer",
     "/status                 show what this session loaded and which gateway serves /ask",
+    "/history                show what this session routed and asked",
+    "/again                  repeat the last routed sentence or asked question",
+    "/export PATH            write the session history as JSON Lines",
     "/format SHAPE           switch the answer shape: tree, report or json",
     "/esc                    leave the session (end of stdin and Ctrl+C do the same)",
     "any other line          a sentence to route through the loaded grammar",
@@ -157,7 +161,7 @@ def print_banner(binding: Optional[TopologyBinding], grammar: str, output_format
     else:
         print("no topology loaded: /routes and /nodes need --topology-config PATH; "
               "/ask is served by the built-in default gateway")
-    print("commands: /help /routes /nodes /reply /ask /status /format /esc")
+    print("commands: /help /routes /nodes /reply /ask /status /history /again /export /format /esc")
 
 
 def print_gateway_answer(outcome, gateway, seconds, output_format, lang):
@@ -260,13 +264,20 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
     # imports the bundle of the topology, so a session that never asks pays nothing.
     # It stays None when no gateway serves yet, /status says so honestly.
     gateway = None
+    # The ordered record of what the session routed and asked, for /history,
+    # /again and /export. It lives in the session and is never written by itself.
+    history = SessionHistory()
+    # A line /again rebuilt from the last history entry, fed to the loop in place
+    # of a fresh input() so a replay runs the exact same code as typing it again.
+    replay_line: Optional[str] = None
     while True:
         try:
-            line = input(PROMPT if show_prompt else "")
+            line = replay_line if replay_line is not None else input(PROMPT if show_prompt else "")
         except (EOFError, KeyboardInterrupt):
             if show_prompt:
                 print()
             return 0
+        replay_line = None
         line = line.strip()
         if not line:
             continue
@@ -391,6 +402,17 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
                     print("lllayer: " + entry, file=sys.stderr)
                 print_gateway_answer(outcome, gateway,
                                      round(time.time() - started, 3), output_format, lang)
+                # The ask joins the history with its answer, or its state when the
+                # reply carries no separate answer (a refusal keeps the state). The
+                # answer falls back to the first reply line, as the receipt does, so
+                # a verdict that folds the answer into the reply is still readable.
+                final = outcome.get("final") or {}
+                answer = final.get("answer_text") or final.get("answer") or ""
+                if not answer:
+                    reply_lines = str(outcome.get("reply") or "").splitlines()
+                    answer = reply_lines[0] if reply_lines else ""
+                history.record_ask(question, lang,
+                                   answer or str(final.get("state") or "NONE"))
                 continue
             if command == "/status":
                 print("lllayer session status:")
@@ -412,6 +434,46 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
                     print("  gateway: " + gateway.package_name + " (discovered at the first /ask)")
                 print("  format: " + output_format)
                 print("  sentences routed: " + str(routed))
+                continue
+            if command == "/history":
+                if not history.entries:
+                    print("lllayer: the session has not routed or asked anything yet",
+                          file=sys.stderr)
+                else:
+                    print("session history (" + str(len(history.entries)) + " entries):")
+                    for index, entry in enumerate(history.entries, start=1):
+                        print("  " + str(index) + ". " + entry["kind"] + ": " + entry["input"])
+                        if entry["result"]:
+                            print("       -> " + entry["result"])
+                continue
+            if command == "/again":
+                entry = history.last()
+                if entry is None:
+                    print("lllayer: nothing to repeat yet: route a sentence or ask a question first",
+                          file=sys.stderr)
+                    continue
+                if entry["kind"] == "route":
+                    replay_line = entry["input"]
+                else:
+                    prefix = (entry["lang"] + ": ") if entry["lang"] else ""
+                    replay_line = "/ask " + prefix + entry["input"]
+                print("lllayer: repeating: " + replay_line, file=sys.stderr)
+                continue
+            if command == "/export":
+                # The path is everything after the command, so a path with spaces
+                # in it survives intact.
+                parts = line.split(None, 1)
+                if len(parts) != 2 or not parts[1].strip():
+                    print("lllayer: usage: /export <path>", file=sys.stderr)
+                    continue
+                path = parts[1].strip()
+                try:
+                    count = history.export_jsonl(Path(path))
+                except OSError as error:
+                    print("lllayer: the export failed: " + str(error), file=sys.stderr)
+                    continue
+                print("exported " + str(count) + (" entry" if count == 1 else " entries")
+                      + " to " + path)
                 continue
             if command == "/format":
                 parts = line.split()
@@ -464,3 +526,6 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
             print(render_report(result))
         last_route = (line, result)
         routed += 1
+        # The routed sentence joins the history with the tree it produced, so
+        # /again can replay it and /export can keep the session.
+        history.record_route(line, result.tree)

@@ -802,7 +802,7 @@ report, `--show-topology`, exit code 2 with a single English line on stderr and 
 query that needs no `--node-id`, the turn that still does, the stderr warning of the silent generic
 fallback, and the turn path unchanged when no query flag is present.
 
-The interactive session adds `tests/test_lllayer_repl.py` (38 tests): the routed session with the
+The interactive session adds `tests/test_lllayer_repl.py` (46 tests): the routed session with the
 topology banner, the `/routes` and `/nodes` listings, the refusal that suggests the closest declared
 name, the runtime `/format` switch, the clean exit on end of stdin, the unknown command that keeps the
 session serving, the help listing, the generic session without a topology, the missing topology refused
@@ -815,7 +815,10 @@ extraction, the exact arithmetic, the marked approximation, the honest refusal, 
 a value, the SMT-LIB block checked by the built-in verifier, and the three REPL-level tests), the three
 `/status` tests (the status without a topology, with a topology, and after an ask), the four answer
 receipt tests of section 7.10 (the stable copyable block, the receipt on an answered ask, the receipt
-in JSON format, and the receipt on a refusal), and the two gate tests: piped stdin without
+in JSON format, and the receipt on a refusal), the eight history tests (the record-and-export unit, the
+history empty at first, the listing of routes and asks, `/again` replaying a route, `/again` replaying
+an ask, `/again` with nothing to repeat, the JSON Lines export and its usage error), and the two gate
+tests: piped stdin without
 `--interactive` never opens the REPL, and `--one-shot` keeps the classic query behaviour.
 
 The in-process gateway bridge adds `tests/test_gateway_bridge.py` (10 tests, one of them `slow`): nine
@@ -1464,6 +1467,8 @@ internal commands are `/help`, `/routes` (the declared edges, aligned), `/nodes`
 `/reply` (the envelope the target node answers with, below), `/ask` (the real answer of the gateway
 bundle, section 7.10),
 `/status` (what the session loaded and which gateway serves `/ask`),
+`/history` (what this session routed and asked, in order), `/again` (repeat the last routed sentence
+or asked question) and `/export PATH` (write the session history out as JSON Lines),
 `/format tree|report|json` (the answer shape switches at runtime; `tree` is the REPL default) and
 `/esc`. End of stdin and Ctrl+C exit with code 0, the same rule as the serve protocol. The prompt is
 printed only on a real terminal, so a scripted session that pipes its lines gets clean answer-only
@@ -1494,10 +1499,20 @@ REPL: keeping the generator inside the REPL would have closed the import cycle. 
 argument is optional — an abstract topology node with no dataset folder skips the pre-recorded turn
 payload lookup and gets the deterministic answer.
 
-`tests/test_lllayer_repl.py` (38 tests) locks all of this, including the five `/reply` tests, the
+**The session record: `/history`, `/again`, `/export`.** Every routed sentence and every asked question
+is recorded in order, each as one flat entry: kind (`route` or `ask`), input (the sentence or the
+question), the language of an ask, and a one-line result (the tree of a route, the answer of an ask or
+its state when it carries none). `/history` shows the record, `/again` repeats the last entry by
+rebuilding its input line and running the exact same code as typing it again, and `/export PATH` writes
+the record out as JSON Lines, one object per line. The history lives in the session and is never
+persisted on its own: keeping a session log is the user's to decide, and the tool only writes it when
+asked to. The record lives in `src/lingologos_orchestrator/session_history.py`.
+
+`tests/test_lllayer_repl.py` (46 tests) locks all of this, including the five `/reply` tests, the
 `/ask` tests of section 7.10, the nine default gateway tests of section 7.11, the three `/status`
-tests, the four answer receipt tests of section 7.10, and the two gate tests that a piped envelope still
-answers as an envelope and that `--one-shot` keeps the one-shot output.
+tests, the four answer receipt tests of section 7.10, the eight history tests of this section, and the
+two gate tests that a piped envelope still answers as an envelope and that `--one-shot` keeps the
+one-shot output.
 
 ### 7.10 The In-Process Gateway Bridge: `/ask`
 

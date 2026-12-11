@@ -130,7 +130,8 @@ def test_repl_reports_an_unknown_command_and_keeps_serving():
 def test_repl_help_lists_the_internal_commands():
     result = session(["/help", "/esc"])
     assert result.returncode == 0
-    for command in ("/routes", "/nodes", "/reply", "/ask", "/status", "/format", "/esc"):
+    for command in ("/routes", "/nodes", "/reply", "/ask", "/status",
+                    "/history", "/again", "/export", "/format", "/esc"):
         assert command in result.stdout
 
 
@@ -484,6 +485,93 @@ def test_repl_ask_refusal_still_carries_a_receipt():
     assert result.returncode == 0
     assert "--- answer receipt" in result.stdout
     assert "NOT_UNDERSTOOD" in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# The session history: /history, /again and /export
+# ---------------------------------------------------------------------------
+def test_session_history_records_and_exports(tmp_path):
+    from lingologos_orchestrator.session_history import SessionHistory
+
+    history = SessionHistory()
+    assert history.last() is None
+    history.record_route("passa da alfa a beta", "( Transition alfa beta )")
+    history.record_ask("2+2", "it", "4")
+    assert len(history.entries) == 2
+    assert history.last()["kind"] == "ask"
+    out = tmp_path / "h.jsonl"
+    assert history.export_jsonl(out) == 2
+    lines = out.read_text(encoding="utf-8").splitlines()
+    assert json.loads(lines[0]) == {
+        "kind": "route", "input": "passa da alfa a beta",
+        "lang": "", "result": "( Transition alfa beta )",
+    }
+    assert json.loads(lines[1])["kind"] == "ask"
+
+
+def test_repl_history_is_empty_at_first():
+    result = run_lllayer(["--interactive"], stdin_text="/history\n/esc\n")
+    assert result.returncode == 0
+    assert "has not routed or asked anything yet" in result.stderr
+
+
+def test_repl_history_lists_routes_and_asks():
+    result = run_lllayer(
+        ["--interactive"],
+        stdin_text="notifica l utente\n/ask 2+2\n/history\n/esc\n",
+    )
+    assert result.returncode == 0
+    assert "session history (2 entries):" in result.stdout
+    assert "route: notifica l utente" in result.stdout
+    assert "ask: 2+2" in result.stdout
+
+
+def test_repl_again_replays_the_last_routed_sentence():
+    result = run_lllayer(
+        ["--interactive"], stdin_text="notifica l utente\n/again\n/esc\n")
+    assert result.returncode == 0
+    assert "repeating: notifica l utente" in result.stderr
+    # The route ran twice: the tree appears twice.
+    assert result.stdout.count("( Transition StateA StateB )") == 2
+
+
+def test_repl_again_replays_the_last_ask():
+    result = run_lllayer(
+        ["--interactive"], stdin_text="/ask 2+2\n/again\n/esc\n")
+    assert result.returncode == 0
+    assert "repeating:" in result.stderr
+    # The ask ran twice: the gateway answer header appears twice.
+    assert result.stdout.count("gateway answer") == 2
+
+
+def test_repl_again_without_anything_says_so():
+    result = run_lllayer(["--interactive"], stdin_text="/again\n/esc\n")
+    assert result.returncode == 0
+    assert "nothing to repeat yet" in result.stderr
+
+
+def test_repl_export_writes_the_history_as_jsonl(tmp_path):
+    out = tmp_path / "history.jsonl"
+    result = run_lllayer(
+        ["--interactive"],
+        stdin_text="notifica l utente\n/ask 2+2\n/export " + str(out) + "\n/esc\n",
+    )
+    assert result.returncode == 0
+    assert "exported 2 entries to " in result.stdout
+    lines = out.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 2
+    first = json.loads(lines[0])
+    assert first["kind"] == "route"
+    assert first["input"] == "notifica l utente"
+    second = json.loads(lines[1])
+    assert second["kind"] == "ask"
+    assert second["input"] == "2+2"
+
+
+def test_repl_export_without_a_path_shows_usage():
+    result = run_lllayer(["--interactive"], stdin_text="/export\n/esc\n")
+    assert result.returncode == 0
+    assert "usage: /export <path>" in result.stderr
 
 
 # ---------------------------------------------------------------------------
