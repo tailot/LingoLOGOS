@@ -843,7 +843,7 @@ lllayer --topology-config datasets/genesis/topology.json
 lllayer interactive query mode
 grammar: auto   format: tree
 topology: lingologos-genesis-01, 10 nodes, 10 declared routes
-commands: /help /routes /nodes /reply /ask /format /esc
+commands: /help /routes /nodes /reply /ask /status /format /esc
 
 > passa dal domain math al reader b
 ( Transition domain_math reader_b )
@@ -878,8 +878,9 @@ reader_a          -> intake
 The session is the default on a real terminal and never opens from a pipe, so the orchestrator, the
 scripts and CI keep the classic behaviour byte for byte. `--interactive` forces the session from a
 pipe, `--one-shot` forbids it, and `--data`, `--data-file` or `--route` with their parameters always
-win over it. Inside the session `/routes` and `/nodes` list what the topology declares, `/format
-tree|report|json` switches the answer shape at runtime, `/esc` (or end of stdin, or Ctrl+C) leaves
+win over it. Inside the session `/routes` and `/nodes` list what the topology declares, `/status` reports what the
+session loaded and which gateway serves `/ask`, `/format tree|report|json` switches the answer shape
+at runtime, `/esc` (or end of stdin, or Ctrl+C) leaves
 with exit code 0, and a refused sentence comes back with a hint naming the closest declared node
 spelling, so a typo in one of ten node ids costs one retype instead of a guess. `/reply` shows the
 other half of a routing: the envelope the target node really answers with — natural language, AST

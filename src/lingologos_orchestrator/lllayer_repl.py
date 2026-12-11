@@ -68,6 +68,7 @@ HELP_LINES = (
     "/nodes                  list the declared node ids",
     "/reply [node]           show the envelope the target node answers with",
     "/ask [lang:] <question> ask the gateway a question and show the engine answer",
+    "/status                 show what this session loaded and which gateway serves /ask",
     "/format SHAPE           switch the answer shape: tree, report or json",
     "/esc                    leave the session (end of stdin and Ctrl+C do the same)",
     "any other line          a sentence to route through the loaded grammar",
@@ -155,7 +156,7 @@ def print_banner(binding: Optional[TopologyBinding], grammar: str, output_format
     else:
         print("no topology loaded: /routes and /nodes need --topology-config PATH; "
               "/ask is served by the built-in default gateway")
-    print("commands: /help /routes /nodes /reply /ask /format /esc")
+    print("commands: /help /routes /nodes /reply /ask /status /format /esc")
 
 
 def print_gateway_answer(outcome, inlined, seconds, output_format):
@@ -245,8 +246,11 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
     # The last routed line and its result, kept so /reply can answer the target node
     # with the sentence the session just routed. None until the first successful route.
     last_route = None
-    # The gateway bridge of the session, built lazily at the first /ask: discovery
+    # How many sentences the session routed successfully so far, for /status.
+    routed = 0
+    # The gateway of the session, built lazily at the first /ask: discovery
     # imports the bundle of the topology, so a session that never asks pays nothing.
+    # It stays None when no gateway serves yet, /status says so honestly.
     gateway = None
     while True:
         try:
@@ -339,15 +343,19 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
                     continue
                 if gateway is None:
                     if args.topology_config:
+                        # The bridge is built into a temporary name first: a topology
+                        # whose discovery fails leaves the session gateway-less, and
+                        # /status keeps reporting that honestly.
                         try:
-                            gateway = GatewayBridge(
+                            bridge = GatewayBridge(
                                 args.topology_config,
                                 inline=not getattr(args, "no_gateway_inline", False),
                             )
-                            gateway.open()
+                            bridge.open()
                         except GatewayBridgeError as error:
                             print("lllayer: " + str(error), file=sys.stderr)
                             continue
+                        gateway = bridge
                         for entry in gateway.report:
                             print("lllayer: " + entry, file=sys.stderr)
                     else:
@@ -375,6 +383,27 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
                     print("lllayer: " + entry, file=sys.stderr)
                 print_gateway_answer(outcome, gateway.inlined,
                                      round(time.time() - started, 3), output_format)
+                continue
+            if command == "/status":
+                print("lllayer session status:")
+                if binding is not None:
+                    print("  topology: " + binding.session_id
+                          + " (" + str(args.topology_config) + "), "
+                          + str(len(binding.node_ids)) + " nodes, "
+                          + str(len(binding.routes())) + " declared routes")
+                else:
+                    print("  topology: none declared, start with --topology-config PATH to load one")
+                if gateway is None:
+                    if args.topology_config:
+                        print("  gateway: discovered at the first /ask, by capability from the topology")
+                    else:
+                        print("  gateway: the built-in default gateway will serve the first /ask")
+                elif isinstance(gateway, DefaultGateway):
+                    print("  gateway: the built-in default gateway (serves every /ask)")
+                else:
+                    print("  gateway: " + gateway.package_name + " (discovered at the first /ask)")
+                print("  format: " + output_format)
+                print("  sentences routed: " + str(routed))
                 continue
             if command == "/format":
                 parts = line.split()
@@ -426,3 +455,4 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
         else:
             print(render_report(result))
         last_route = (line, result)
+        routed += 1

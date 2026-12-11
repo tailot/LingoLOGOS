@@ -130,7 +130,7 @@ def test_repl_reports_an_unknown_command_and_keeps_serving():
 def test_repl_help_lists_the_internal_commands():
     result = session(["/help", "/esc"])
     assert result.returncode == 0
-    for command in ("/routes", "/nodes", "/reply", "/ask", "/format", "/esc"):
+    for command in ("/routes", "/nodes", "/reply", "/ask", "/status", "/format", "/esc"):
         assert command in result.stdout
 
 
@@ -404,6 +404,36 @@ def test_repl_default_gateway_refuses_a_non_question():
     assert "gateway answer" in result.stdout
     assert "NOT_UNDERSTOOD" in result.stdout
     assert "no arithmetic expression or SMT-LIB block" in result.stdout
+
+
+# ---------------------------------------------------------------------------
+# The /status command: what the session loaded and which gateway serves
+# ---------------------------------------------------------------------------
+def test_repl_status_without_a_topology_names_the_default_gateway():
+    result = run_lllayer(["--interactive"], stdin_text="/status\n/esc\n")
+    assert result.returncode == 0
+    assert "lllayer session status:" in result.stdout
+    assert "topology: none declared" in result.stdout
+    assert "the built-in default gateway will serve the first /ask" in result.stdout
+    assert "format: tree" in result.stdout
+    assert "sentences routed: 0" in result.stdout
+
+
+def test_repl_status_with_a_topology_names_the_loaded_session():
+    result = session(["/status", "/esc"])
+    assert result.returncode == 0
+    assert "topology: lingologos-multiagent-01" in result.stdout
+    assert "3 nodes, 6 declared routes" in result.stdout
+    assert "gateway: discovered at the first /ask" in result.stdout
+
+
+def test_repl_status_after_an_ask_names_the_gateway_that_served():
+    result = run_lllayer(
+        ["--interactive"], stdin_text="/ask 2+2\n/status\n/esc\n")
+    assert result.returncode == 0
+    assert "the built-in default gateway (serves every /ask)" in result.stdout
+    # An ask is not a routed sentence: the routing counter stays honest.
+    assert "sentences routed: 0" in result.stdout
 
 
 # ---------------------------------------------------------------------------

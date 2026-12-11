@@ -802,7 +802,7 @@ report, `--show-topology`, exit code 2 with a single English line on stderr and 
 query that needs no `--node-id`, the turn that still does, the stderr warning of the silent generic
 fallback, and the turn path unchanged when no query flag is present.
 
-The interactive session adds `tests/test_lllayer_repl.py` (31 tests): the routed session with the
+The interactive session adds `tests/test_lllayer_repl.py` (34 tests): the routed session with the
 topology banner, the `/routes` and `/nodes` listings, the refusal that suggests the closest declared
 name, the runtime `/format` switch, the clean exit on end of stdin, the unknown command that keeps the
 session serving, the help listing, the generic session without a topology, the missing topology refused
@@ -812,8 +812,9 @@ five `/ask` tests (the usage error, the honest refusal on a topology that declar
 real genesis answer `5/6` shown in-process, the optional language prefix answered end to end, and the
 language-prefix parsing unit test), the nine default gateway tests of section 7.11 (the expression
 extraction, the exact arithmetic, the marked approximation, the honest refusal, the expression without
-a value, the SMT-LIB block checked by the built-in verifier, and the three REPL-level tests), and the
-two gate tests: piped stdin without `--interactive` never opens the REPL, and `--one-shot` keeps the
+a value, the SMT-LIB block checked by the built-in verifier, and the three REPL-level tests), the three
+`/status` tests (the status without a topology, with a topology, and after an ask), and the two gate
+tests: piped stdin without `--interactive` never opens the REPL, and `--one-shot` keeps the
 classic query behaviour.
 
 The in-process gateway bridge adds `tests/test_gateway_bridge.py` (10 tests, one of them `slow`): nine
@@ -1461,6 +1462,7 @@ no topology is declared the banner says `/ask` is served by the built-in default
 internal commands are `/help`, `/routes` (the declared edges, aligned), `/nodes` (the declared ids),
 `/reply` (the envelope the target node answers with, below), `/ask` (the real answer of the gateway
 bundle, section 7.10),
+`/status` (what the session loaded and which gateway serves `/ask`),
 `/format tree|report|json` (the answer shape switches at runtime; `tree` is the REPL default) and
 `/esc`. End of stdin and Ctrl+C exit with code 0, the same rule as the serve protocol. The prompt is
 printed only on a real terminal, so a scripted session that pipes its lines gets clean answer-only
@@ -1491,9 +1493,10 @@ REPL: keeping the generator inside the REPL would have closed the import cycle. 
 argument is optional — an abstract topology node with no dataset folder skips the pre-recorded turn
 payload lookup and gets the deterministic answer.
 
-`tests/test_lllayer_repl.py` (31 tests) locks all of this, including the five `/reply` tests, the
-`/ask` tests of section 7.10, the nine default gateway tests of section 7.11, and the two gate tests
-that a piped envelope still answers as an envelope and that `--one-shot` keeps the one-shot output.
+`tests/test_lllayer_repl.py` (34 tests) locks all of this, including the five `/reply` tests, the
+`/ask` tests of section 7.10, the nine default gateway tests of section 7.11, the three `/status`
+tests, and the two gate tests that a piped envelope still answers as an envelope and that `--one-shot`
+keeps the one-shot output.
 
 ### 7.10 The In-Process Gateway Bridge: `/ask`
 
