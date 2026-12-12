@@ -64,12 +64,16 @@ jobs:
             libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-xfixes0 \
             libxcb-xinerama0 libxcb-xkb1
 
-      - name: Install the project and every extra
+      - name: Install the project, the extras and the workbench toolkit
         # The CPU wheel index comes first so the runner never downloads the CUDA
         # wheels of torch: the engine, the tests and the synthesis gate are CPU only.
+        # The workbench is not distributed, so its toolkit is no longer an extra:
+        # the tests build real Qt widgets from this checkout, so PyQt6 is installed
+        # here by hand, exactly as requirements.txt documents.
         run: |
           python -m pip install --upgrade pip
-          pip install --extra-index-url https://download.pytorch.org/whl/cpu -e ".[dev,gui,publish]"
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu -e ".[dev,publish]"
+          pip install PyQt6
 
       - name: Run test suite with pytest
         run: |
