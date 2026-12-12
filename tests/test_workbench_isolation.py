@@ -281,18 +281,11 @@ def pyproject():
         return tomllib.load(handle)
 
 
-def test_the_new_dependency_is_recorded_in_pyproject(pyproject):
-    gui_extra = pyproject["project"]["optional-dependencies"]["gui"]
-    assert any(requirement.startswith("PyQt6") for requirement in gui_extra)
+def test_the_interface_is_neither_a_dependency_nor_an_extra(pyproject):
+    extras = pyproject["project"].get("optional-dependencies", {})
+    assert "gui" not in extras, "the workbench is not distributed: there is no gui extra"
     assert "PyQt6" not in " ".join(pyproject["project"].get("dependencies", [])), (
-        "the interface stays optional: the engine installs and runs without Qt"
-    )
-
-
-def test_the_optional_yaml_dependency_is_recorded_with_the_interface(pyproject):
-    gui_extra = pyproject["project"]["optional-dependencies"]["gui"]
-    assert any(requirement.lower().startswith("pyyaml") for requirement in gui_extra), (
-        "YAML topology documents need PyYAML, so the interface extra must name it"
+        "the engine installs and runs without Qt"
     )
 
 
@@ -314,9 +307,15 @@ def test_the_reader_of_the_dependency_records_is_recorded(pyproject):
     )
 
 
-def test_the_workbench_is_launchable_as_a_command(pyproject):
+def test_the_workbench_is_not_installed_as_a_package(pyproject):
     scripts = pyproject["project"]["scripts"]
-    assert scripts["lingologos-workbench"] == "gui.app:main"
+    assert "lingologos-workbench" not in scripts, (
+        "the workbench runs from a checkout, it is not a console script"
+    )
+    exclude = pyproject["tool"]["setuptools"]["packages"]["find"].get("exclude", [])
+    assert any(entry == "gui" or entry.startswith("gui.") for entry in exclude), (
+        "the gui package is excluded from the built distribution"
+    )
 
 
 def test_the_test_environment_can_import_the_interface(pyproject):
@@ -324,6 +323,9 @@ def test_the_test_environment_can_import_the_interface(pyproject):
     assert "src" in pythonpath
 
 
-def test_requirements_record_the_interface_dependency():
+def test_requirements_do_not_pull_the_interface_toolkit():
     lines = (REPO_ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
-    assert any("PyQt6" in line for line in lines)
+    requirement_lines = [line for line in lines if line.strip() and not line.startswith("#")]
+    assert not any("PyQt6" in line for line in requirement_lines), (
+        "the workbench is not distributed: the toolkit is installed by hand, never pulled in"
+    )

@@ -2,6 +2,20 @@
 
 All user-visible changes of this project are documented in this file.
 
+## Unreleased
+
+- **License: CC0-1.0.** The project is dedicated to the public domain. A
+  `LICENSE` file carries the full CC0 1.0 legal text, and the package
+  metadata declares `License-Expression: CC0-1.0` (PEP 639, setuptools
+  >= 77 in the build system).
+- **Minimal package README.** The published package now shows
+  `README_PACKAGE.md` on PyPI: install, quick start and the command list.
+  The repository `README.md` stays the full development document.
+- **The workbench is no longer distributed.** The `gui` package is excluded
+  from the built distribution, the `lingologos-workbench` console script and
+  the `[gui]` extra are gone; the workbench runs from a checkout and its
+  toolkit is installed by hand (`pip install PyQt6 PyYAML`).
+
 ## 0.2.0 — 2026-12-12
 
 The interactive session (`lllayer`) grew five features, one per area: asking

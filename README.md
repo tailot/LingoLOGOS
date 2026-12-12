@@ -418,7 +418,7 @@ Install dependencies:
 pip install -r requirements.txt
 pip install -e .
 pip install -e ".[publish]"   # only needed to upload a release, adds huggingface_hub
-pip install -e ".[gui]"       # only needed for the desktop workbench of section 8, adds PyQt6 and PyYAML
+pip install PyQt6 PyYAML      # only needed to run the desktop workbench of section 8 from this checkout
 ```
 
 `pip install -e .` installs the console scripts `lllayer` and `lingologos-orchestrator`, so the
@@ -464,7 +464,6 @@ page. It finds the workspace by walking up from the current directory until it m
 profile file or the pair `pyproject.toml` and `src`, so it can be started from any folder inside the
 repository:
 ```bash
-lingologos-workbench                       # console script installed by pip install -e ".[gui]"
 PYTHONPATH=src python3 -m gui              # from the repository root, with no install step
 python3 -m gui --workspace PATH            # open another checkout than the current directory
 python3 -m gui --verbose                   # also print the artifact role inventory at start up
@@ -507,8 +506,9 @@ and `gui` imports nothing from them, at module level or inside a function, and n
 processes. Which folders and which commands, is data: a built in workspace profile, overridden by an
 optional `workbench.json` at the workspace root (keys and defaults in section 8.3 of the technical
 documentation). A key set to an empty string switches that feature off, and the button says why. The
-`[gui]` extra is optional in `pyproject.toml`, it carries PyQt6 and PyYAML, and `PyQt6` appears in
-`requirements.txt` with that same limit. `tests/test_workbench_isolation.py` enforces all of it,
+workbench is not distributed: `pyproject.toml` excludes the `gui` package from the built distribution
+and gives it no console script, and the toolkit is installed directly (`pip install PyQt6 PyYAML`)
+when one wants to run it from a checkout. `tests/test_workbench_isolation.py` enforces all of it,
 including that the names of the host project appear in code only inside the profile module.
 
 The topology canvas opens and saves JSON and YAML documents (`.json`, `.yaml`, `.yml`). PyYAML is

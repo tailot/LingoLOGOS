@@ -4,8 +4,8 @@
 # interpreter installs it (tomllib is standard library from 3.11 on).
 -e .[dev,publish]
 
-# The desktop workbench of section 16 is the optional layer, and the GUI toolkit
-# PyQt6 stays inside the gui extra of pyproject.toml exactly as the isolation
-# rule requires: install it explicitly with "pip install -e \".[gui]\"" when you
-# want the workbench; the engine, the trainer and the orchestrator never pull
-# Qt in, and neither does the line above.
+# The desktop workbench is not distributed: pyproject.toml excludes the gui
+# package from the built distribution, and it has no console script. It runs
+# from a checkout; when you want to run it, install the toolkit directly with
+# "pip install PyQt6 PyYAML". The engine, the trainer and the orchestrator
+# never pull Qt in, and neither does the line above.

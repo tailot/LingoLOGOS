@@ -1,0 +1,3 @@
+# The desktop workbench is not distributed: keep its sources out of the sdist
+# as well, so no artifact of "python -m build" carries the gui package.
+prune src/gui
