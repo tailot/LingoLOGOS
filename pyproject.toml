@@ -3,11 +3,20 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "neuro-symbolic-grammar"
+name = "lingologos"
 version = "0.2.0"
 description = "Grammatical induction engine and neuro-symbolic synthesis"
 readme = "README.md"
 requires-python = ">=3.10"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
 dependencies = [
     "torch>=2.0.0",
     "z3-solver>=5.0.0",
@@ -35,6 +44,11 @@ publish = [
 lingologos-orchestrator = "lingologos_orchestrator.cli:main"
 lllayer = "lingologos_orchestrator.lllayer:main"
 lingologos-workbench = "gui.app:main"
+
+[project.urls]
+Homepage = "https://github.com/tailot/LingoLOGOS"
+Repository = "https://github.com/tailot/LingoLOGOS"
+Issues = "https://github.com/tailot/LingoLOGOS/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]

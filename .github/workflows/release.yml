@@ -1,0 +1,103 @@
+name: Release
+
+# Fires on every plain version tag (0.2.0, 0.3.0, ...; an optional v prefix is
+# accepted too). A tag is cut from main after the CI workflow is green, so the
+# build job here only assembles the distributions: the test suite is the CI's
+# gate, not this workflow's.
+#
+# One-time setup for the PyPI leg: on PyPI, register the lingologos project as
+# a trusted publisher (owner/repo, workflow "Release", environment "pypi").
+# The publish job then exchanges an OIDC token for a short-lived PyPI token,
+# so no API secret lives in the repository.
+
+on:
+  push:
+    tags: [ "*.*.*" ]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build distributions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build
+
+      - name: Upload the distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    name: Publish to PyPI
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      # Trusted publishing needs the OIDC token, not a stored API secret.
+      id-token: write
+    steps:
+      - name: Download the distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    name: GitHub Release
+    # The release page is the last leg: it only appears once the distributions
+    # are built and the PyPI publish succeeded, so a tag never advertises a
+    # version that failed to reach the index.
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download the distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Extract the changelog section of this tag
+        # The notes of a release are the section of CHANGELOG.md that carries
+        # the tag's version; the tag fails loudly when the section is missing,
+        # so a release without notes never ships silently.
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v heading="## $version" '
+            index($0, heading) == 1 { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          test -s release-notes.md
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file release-notes.md \
+            dist/*
