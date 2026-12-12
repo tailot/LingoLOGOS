@@ -2,6 +2,14 @@
 
 All user-visible changes of this project are documented in this file.
 
+## Unreleased
+
+- **Planned: the unknown-command hint for exit words.** In an interactive
+  session, typing `/exit` answers with `/export`, the closest spelling rather
+  than the right door. The next release keeps the spelling hint for real typos
+  and points the common exit words (`/exit`, `/quit`, `/bye`, `/q`, `/leave`)
+  at `/esc` instead. No command surface grows: the aliases stay out.
+
 ## 0.2.1 — 2026-12-13
 
 - **License: CC0-1.0.** The project is dedicated to the public domain. A
