@@ -2,7 +2,7 @@
 
 All user-visible changes of this project are documented in this file.
 
-## Unreleased
+## 0.2.1 — 2026-12-13
 
 - **License: CC0-1.0.** The project is dedicated to the public domain. A
   `LICENSE` file carries the full CC0 1.0 legal text, and the package
