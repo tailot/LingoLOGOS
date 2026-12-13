@@ -33,6 +33,14 @@ can still serve and refuses everything else honestly. A declared topology with
 its own gateway always takes over, and a topology whose discovery fails is
 refused as before, never silently served by the fallback.
 
+The /pkg command is the other side of the session: the package manager of the
+hub. It lists, searches, inspects, installs and removes the published packages
+of the project under the rules of :mod:`lingologos_orchestrator.pkg_manager`,
+which is imported at the call, so a session that never asks for a package pays
+nothing for it. A package the publisher disabled stays off the list and an
+install that needs it is refused by name; dependencies resolve themselves and
+arrive before the package that needs them.
+
 The refusals teach their way back: a mistyped command comes back with the
 closest command it could have meant, and Tab completes the internal commands
 on terminals whose host Python carries readline.
@@ -79,6 +87,8 @@ HELP_LINES = (
     "/again                  repeat the last routed sentence or asked question",
     "/export PATH            write the session history as JSON Lines",
     "/format SHAPE           switch the answer shape: tree, report or json",
+    "/pkg SUBCOMMAND         manage the published packages: list, search, info,",
+    "                        install, remove, status (see /pkg for the usage)",
     "/esc                    leave the session (end of stdin and Ctrl+C do the same)",
     "any other line          a sentence to route through the loaded grammar",
 )
@@ -88,7 +98,7 @@ HELP_LINES = (
 #: the help and the completion can never drift apart.
 INTERNAL_COMMANDS = (
     "/help", "/routes", "/nodes", "/reply", "/ask", "/status",
-    "/history", "/again", "/export", "/format", "/esc",
+    "/history", "/again", "/export", "/format", "/pkg", "/esc",
 )
 
 #: The example lines /help shows under the command list, so a first session
@@ -102,6 +112,7 @@ EXAMPLES = (
     "  /status                   what this session loaded and which gateway serves /ask",
     "  /history                  what this session routed and asked, in order",
     "  /export session.jsonl     keep the session record as JSON Lines",
+    "  /pkg list                 what the hub publishes and what this home carries",
 )
 
 FORMAT_CHOICES = ("tree", "report", "json")
@@ -564,6 +575,13 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
                 else:
                     output_format = parts[1]
                     print("format: " + output_format)
+                continue
+            if command == "/pkg":
+                # The package manager is the one command that leaves the session
+                # for the hub, so its module is imported at the call: a session
+                # that never installs anything pays nothing for it.
+                from . import pkg_manager
+                pkg_manager.main(line.split()[1:])
                 continue
             # A mistyped command teaches its way back: when one internal command
             # is close enough to be the obvious intent, the refusal names it.

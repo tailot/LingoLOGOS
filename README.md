@@ -843,7 +843,7 @@ lllayer --topology-config datasets/genesis/topology.json
 lllayer interactive query mode
 grammar: auto   format: tree
 topology: lingologos-genesis-01, 10 nodes, 10 declared routes
-commands: /help /routes /nodes /reply /ask /status /history /again /export /format /esc
+commands: /help /routes /nodes /reply /ask /status /history /again /export /format /pkg /esc
 
 > passa dal domain math al reader b
 ( Transition domain_math reader_b )
@@ -924,6 +924,10 @@ Every `/ask` answer carries below it a copyable receipt — question, lang, answ
 assurance, seconds and gateway — between two dashed rules: a record, not a verdict, that prints for a
 refused question too and that `/format json` carries as the `receipt` key, so a whole exchange can be
 pasted into a report as it is.
+The same session carries `/pkg`, the package manager of the hub: `list`, `search`, `info`,
+`install`, `remove` and `status` fetch, install and remove the published packages of the project
+under `~/.lllayer/datasets/`, dependencies resolve themselves, a package the publisher disabled is
+refused by name, and a hub that cannot be reached is served from the cached catalog with a warning.
 Section 7.8 of `doc/TECHNICAL_DOCUMENTATION.md` states the invariants and the
 measured commands, section 7.10 states the gateway bridge: its capability contract, its shape guard
 and its honest fallback, and section 7.11 states the default gateway.

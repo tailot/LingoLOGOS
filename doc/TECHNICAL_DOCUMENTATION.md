@@ -1471,7 +1471,8 @@ bundle, section 7.10),
 `/status` (what the session loaded and which gateway serves `/ask`),
 `/history` (what this session routed and asked, in order), `/again` (repeat the last routed sentence
 or asked question) and `/export PATH` (write the session history out as JSON Lines),
-`/format tree|report|json` (the answer shape switches at runtime; `tree` is the REPL default) and
+`/format tree|report|json` (the answer shape switches at runtime; `tree` is the REPL default),
+`/pkg` (the package manager of the hub, below) and
 `/esc`. End of stdin and Ctrl+C exit with code 0, the same rule as the serve protocol. The prompt is
 printed only on a real terminal, so a scripted session that pipes its lines gets clean answer-only
 output. A sentence goes to stderr as one `lllayer:` line when refused, and the session keeps serving.
@@ -1520,6 +1521,26 @@ guarded (`enable_command_completion` returns false when the module is missing or
 binding), so a platform without it simply runs without completion, never the worse. The command list
 itself is one tuple, `INTERNAL_COMMANDS`, from which the banner, the completion and the closest-command
 hint all draw, so the three can never drift apart.
+
+**The package manager: `/pkg`.** The session's other door is the hub. `/pkg` is the REPL face of
+`src/lingologos_orchestrator/pkg_manager.py`, a module that fetches the published packages of the
+project the way a package manager fetches them: `list`, `search`, `info`, `install`, `remove` and
+`status`, plus the optional `--refresh` flag that reads the catalog past its cache. The catalog is
+the repositories of the namespace (the `tailot` datasets by default, overridable with
+`LINGOLOGOS_PKG_NAMESPACE`) whose names match the naming rule — `lingologos-*` or `*-stratum` — and
+every installable package carries a `lingologos-pkg.json` manifest: `name`, `version`, `kind`
+(`engine`, `stratum`, `topology` or `corpus`), an optional `disabled` flag, `deps`, `entry` and a
+`smoke` list of commands run after the download. Installed packages live under
+`~/.lllayer/datasets/<name>/` (the home moves with `LINGOLOGOS_PKG_HOME`), the catalog is cached for
+an hour in `~/.lllayer/pkg-cache/catalog.json`, and a hub that cannot be reached is served from the
+stale cache with an honest warning instead of a crash. The rules are strict: a package the publisher
+disabled stays off `list` and an install that needs it is refused by name; dependencies resolve
+transitively, arrive before the package that needs them, and a cycle is refused by naming the chain;
+a repository outside the naming rule is listed nowhere yet installs by its exact name as a dependency
+of a catalog package. The module is imported at the call, so a session that never installs anything
+pays nothing for it, and the single HTTP seam (`_http_get`, over `httpx`, which the package already
+carries) is what the tests replace with a fake hub. `tests/test_pkg_manager.py` (20 tests) locks all
+of this without a network.
 
 `tests/test_lllayer_repl.py` (51 tests) locks all of this, including the five `/reply` tests, the
 `/ask` tests of section 7.10, the nine default gateway tests of section 7.11, the three `/status`

@@ -4,6 +4,19 @@ All user-visible changes of this project are documented in this file.
 
 ## Unreleased
 
+- **The package manager of the hub (`/pkg`).** The interactive session can
+  now fetch the published datasets of the project like a package manager:
+  `/pkg list`, `/pkg search`, `/pkg info`, `/pkg install`, `/pkg remove` and
+  `/pkg status`, backed by the new `lingologos_orchestrator.pkg_manager`
+  module. The catalog is the repositories of the namespace that match the
+  naming rule (`lingologos-*` or `*-stratum`); every package carries a
+  `lingologos-pkg.json` manifest (name, version, kind, disabled, deps, entry,
+  smoke). Installed packages live under `~/.lllayer/datasets/`, the catalog is
+  cached for an hour with an honest stale-cache fallback. A package the
+  publisher disabled stays off the list and its install is refused;
+  dependencies resolve transitively and arrive before the package that needs
+  them; cycles are refused by naming the chain. No new dependency: the hub is
+  reached through `httpx`, which the package already carries.
 - **Planned: the unknown-command hint for exit words.** In an interactive
   session, typing `/exit` answers with `/export`, the closest spelling rather
   than the right door. The next release keeps the spelling hint for real typos
