@@ -15,7 +15,9 @@ All user-visible changes of this project are documented in this file.
   cached for an hour with an honest stale-cache fallback. A package the
   publisher disabled stays off the list and its install is refused;
   dependencies resolve transitively and arrive before the package that needs
-  them; cycles are refused by naming the chain. No new dependency: the hub is
+  them; cycles are refused by naming the chain; the smoke of a package runs
+  with the folders of its declared dependencies on the import path, so a
+  dependency is simply a dependency. No new dependency: the hub is
   reached through `httpx`, which the package already carries.
 - **Planned: the unknown-command hint for exit words.** In an interactive
   session, typing `/exit` answers with `/export`, the closest spelling rather

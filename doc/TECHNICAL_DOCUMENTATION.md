@@ -1530,7 +1530,7 @@ the repositories of the namespace (the `tailot` datasets by default, overridable
 `LINGOLOGOS_PKG_NAMESPACE`) whose names match the naming rule — `lingologos-*` or `*-stratum` — and
 every installable package carries a `lingologos-pkg.json` manifest: `name`, `version`, `kind`
 (`engine`, `stratum`, `topology` or `corpus`), an optional `disabled` flag, `deps`, `entry` and a
-`smoke` list of commands run after the download. Installed packages live under
+`smoke` list of commands run after the download with the folders of the declared dependencies on PYTHONPATH, so a dependency is simply a dependency. Installed packages live under
 `~/.lllayer/datasets/<name>/` (the home moves with `LINGOLOGOS_PKG_HOME`), the catalog is cached for
 an hour in `~/.lllayer/pkg-cache/catalog.json`, and a hub that cannot be reached is served from the
 stale cache with an honest warning instead of a crash. The rules are strict: a package the publisher
@@ -1539,7 +1539,7 @@ transitively, arrive before the package that needs them, and a cycle is refused 
 a repository outside the naming rule is listed nowhere yet installs by its exact name as a dependency
 of a catalog package. The module is imported at the call, so a session that never installs anything
 pays nothing for it, and the single HTTP seam (`_http_get`, over `httpx`, which the package already
-carries) is what the tests replace with a fake hub. `tests/test_pkg_manager.py` (21 tests) locks all
+carries) is what the tests replace with a fake hub. `tests/test_pkg_manager.py` (22 tests) locks all
 of this without a network.
 
 `tests/test_lllayer_repl.py` (51 tests) locks all of this, including the five `/reply` tests, the

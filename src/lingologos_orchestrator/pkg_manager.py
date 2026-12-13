@@ -36,7 +36,9 @@ The manifest
     - ``entry`` (optional): an informational note, the dotted path of the ask
       entry the package offers. Discovery never reads it; it documents.
     - ``smoke`` (optional): a list of shell commands the fetcher runs after the
-      download, inside the installed folder, to prove the package works. A
+      download, inside the installed folder, to prove the package works. The
+      folders of the declared dependencies travel on PYTHONPATH, so an import
+      that needs a dependency resolves: a dependency is simply a dependency. A
       failing smoke keeps the install and says so honestly; it never hides the
       failure and never pretends the package is broken.
 
@@ -506,7 +508,8 @@ def download_repo(name: str, dest: Path) -> int:
     return len(paths)
 
 
-def run_smoke(dest: Path, commands: List[str]) -> bool:
+def run_smoke(dest: Path, commands: List[str],
+              dep_dirs: Optional[List[Path]] = None) -> bool:
     """Runs the smoke commands of a package inside its installed folder.
 
     Every command runs with a timeout; a failure keeps the install and states
@@ -515,8 +518,16 @@ def run_smoke(dest: Path, commands: List[str]) -> bool:
     A command may name the installing interpreter as ``{python}``, which is
     replaced by the executable running this session, quoted for the shell, so
     a smoke that imports the package runs on the very interpreter that will.
+    The folders of the dependencies, when the caller names them, travel on
+    PYTHONPATH: a declared dependency is simply a dependency, and the import
+    a dependent needs resolves from the folder the fetcher installed it in.
     """
     interpreter = '"' + sys.executable + '"'
+    env = os.environ.copy()
+    if dep_dirs:
+        folders = os.pathsep.join(str(folder) for folder in dep_dirs)
+        existing = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = folders + (os.pathsep + existing if existing else "")
     for command in commands:
         command = command.replace("{python}", interpreter)
         print("  smoke: " + command)
@@ -528,6 +539,7 @@ def run_smoke(dest: Path, commands: List[str]) -> bool:
                 capture_output=True,
                 text=True,
                 timeout=SMOKE_TIMEOUT_SECONDS,
+                env=env,
             )
         except subprocess.TimeoutExpired:
             print("lllayer: the smoke of " + dest.name + " timed out: " + command,
@@ -545,6 +557,28 @@ def run_smoke(dest: Path, commands: List[str]) -> bool:
                 print("lllayer:   " + line, file=sys.stderr)
             return False
     return True
+
+
+def dependency_folders(names: List[str], by_name: Dict[str, CatalogEntry]) -> List[Path]:
+    """The installed folders of the transitive closure of the given names.
+
+    The smoke of a package runs with the folders of the dependencies its
+    manifest declares, and of what they declare in turn, so the import a
+    dependent needs resolves from the folder the fetcher installed it in: a
+    dependency is simply a dependency.
+    """
+    root = datasets_root()
+    seen = set()
+    stack = list(names)
+    while stack:
+        current = stack.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        entry = by_name.get(current)
+        if entry is not None and entry.manifest is not None:
+            stack.extend(manifest_deps(entry.manifest))
+    return [root / safe_name(name) for name in sorted(seen)]
 
 
 # ---------------------------------------------------------------------------
@@ -650,6 +684,7 @@ def cmd_install(names: List[str], refresh: bool = False, no_smoke: bool = False)
         safe_name(name)
     entries = fetch_catalog(refresh=refresh)
     order = resolve_install_order(names, entries)
+    by_name = {entry.name: entry for entry in order}
     root = datasets_root()
     root.mkdir(parents=True, exist_ok=True)
     failures = 0
@@ -671,7 +706,8 @@ def cmd_install(names: List[str], refresh: bool = False, no_smoke: bool = False)
             continue
         print("  " + str(count) + " files in " + str(dest))
         if not no_smoke:
-            run_smoke(dest, manifest_smoke(manifest))
+            run_smoke(dest, manifest_smoke(manifest),
+                      dep_dirs=dependency_folders(manifest_deps(manifest), by_name))
     if failures:
         print("lllayer: " + str(failures) + " package(s) could not be installed",
               file=sys.stderr)

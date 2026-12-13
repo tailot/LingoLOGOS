@@ -364,6 +364,38 @@ def test_smoke_expands_the_python_placeholder(home, monkeypatch):
     assert (pkg_manager.datasets_root() / "lingologos-smoke2").is_dir()
 
 
+def test_smoke_sees_the_declared_dependencies(home, monkeypatch):
+    # A dependency is simply a dependency: the smoke of a package imports the
+    # module its manifest declares as a dependency, and the import resolves
+    # from the folder the fetcher installed the dependency in. The same smoke
+    # on a package without the declaration fails: the dependency folders on
+    # PYTHONPATH are what carries the import.
+    dep = "lingologos-dep"
+    main = "lingologos-main"
+    orphan = "lingologos-orphan"
+    smoke = ['{python} -c "import depmod"']
+    hub = FakeHub(
+        catalog=[dep, main, orphan],
+        manifests={
+            dep: make_manifest(dep),
+            main: make_manifest(main, deps=[dep], smoke=smoke),
+            orphan: make_manifest(orphan, smoke=smoke),
+        },
+        files={
+            dep: {"lingologos-pkg.json": b"{}", "depmod.py": b"VALUE = 1\n"},
+            main: {"lingologos-pkg.json": b"{}"},
+            orphan: {"lingologos-pkg.json": b"{}"},
+        },
+    )
+    use_hub(monkeypatch, hub)
+    out, err = capture(lambda: pkg_manager.main(["install", main]))
+    assert "smoke:" in out
+    assert "failed" not in err
+    out, err = capture(lambda: pkg_manager.main(["install", orphan]))
+    assert "smoke:" in out
+    assert "failed" in err
+
+
 # ---------------------------------------------------------------------------
 # The remove and the home safety
 # ---------------------------------------------------------------------------
