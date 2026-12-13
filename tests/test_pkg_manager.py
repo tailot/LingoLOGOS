@@ -337,6 +337,26 @@ def test_install_runs_the_smoke_and_keeps_the_package_on_failure(home, monkeypat
     assert (pkg_manager.datasets_root() / "lingologos-smoke").is_dir()
 
 
+def test_smoke_expands_the_python_placeholder(home, monkeypatch):
+    hub = FakeHub(
+        catalog=["lingologos-smoke2"],
+        manifests={
+            "lingologos-smoke2": make_manifest(
+                "lingologos-smoke2",
+                smoke=['{python} -c "print(42)"', '{python} -c "import sys; sys.exit(7)"'],
+            ),
+        },
+        files={"lingologos-smoke2": {"lingologos-pkg.json": b"{}"}},
+    )
+    use_hub(monkeypatch, hub)
+    _, err = capture(lambda: pkg_manager.main(["install", "lingologos-smoke2"]))
+    # The first command passing proves the placeholder reached a real
+    # interpreter; the failure naming the second proves the order and the
+    # honest reporting of a smoke that fails.
+    assert "sys.exit(7)" in err
+    assert (pkg_manager.datasets_root() / "lingologos-smoke2").is_dir()
+
+
 # ---------------------------------------------------------------------------
 # The remove and the home safety
 # ---------------------------------------------------------------------------

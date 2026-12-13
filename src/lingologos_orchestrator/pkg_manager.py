@@ -512,8 +512,13 @@ def run_smoke(dest: Path, commands: List[str]) -> bool:
     Every command runs with a timeout; a failure keeps the install and states
     the failure plainly, because a package that fails its smoke is still the
     package its publisher put on the hub, and the session deserves the truth.
+    A command may name the installing interpreter as ``{python}``, which is
+    replaced by the executable running this session, quoted for the shell, so
+    a smoke that imports the package runs on the very interpreter that will.
     """
+    interpreter = '"' + sys.executable + '"'
     for command in commands:
+        command = command.replace("{python}", interpreter)
         print("  smoke: " + command)
         try:
             proc = subprocess.run(
