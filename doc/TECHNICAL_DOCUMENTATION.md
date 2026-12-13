@@ -1539,7 +1539,7 @@ transitively, arrive before the package that needs them, and a cycle is refused 
 a repository outside the naming rule is listed nowhere yet installs by its exact name as a dependency
 of a catalog package. The module is imported at the call, so a session that never installs anything
 pays nothing for it, and the single HTTP seam (`_http_get`, over `httpx`, which the package already
-carries) is what the tests replace with a fake hub. `tests/test_pkg_manager.py` (20 tests) locks all
+carries) is what the tests replace with a fake hub. `tests/test_pkg_manager.py` (21 tests) locks all
 of this without a network.
 
 `tests/test_lllayer_repl.py` (51 tests) locks all of this, including the five `/reply` tests, the

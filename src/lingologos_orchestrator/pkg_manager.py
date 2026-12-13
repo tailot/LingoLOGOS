@@ -182,7 +182,7 @@ def _next_page_link(response: httpx.Response) -> Optional[str]:
 
 def _download_file(name: str, path: str) -> bytes:
     """Downloads one file of a repository through the resolve endpoint."""
-    url = HUB_BASE + "/datasets/" + name + "/resolve/main/" + path
+    url = HUB_BASE + "/datasets/" + namespace() + "/" + name + "/resolve/main/" + path
     response = _http_get(url)
     if response.status_code != 200:
         raise PkgError("the file " + path + " of " + name
@@ -290,7 +290,7 @@ def fetch_manifest(name: str) -> Tuple[Optional[dict], Optional[str]]:
     that says so plainly, and an unusable manifest answers its own reason.
     """
     safe_name(name)
-    url = HUB_BASE + "/datasets/" + name + "/resolve/main/" + MANIFEST_NAME
+    url = HUB_BASE + "/datasets/" + namespace() + "/" + name + "/resolve/main/" + MANIFEST_NAME
     response = _http_get(url)
     if response.status_code == 404:
         return None, "the repository carries no " + MANIFEST_NAME + " yet"
@@ -470,7 +470,7 @@ def resolve_install_order(names: List[str],
 def repo_files(name: str) -> List[str]:
     """The paths of every file of a repository, following pagination."""
     paths: List[str] = []
-    url = HUB_BASE + "/api/datasets/" + name + "/tree/main?recursive=true"
+    url = HUB_BASE + "/api/datasets/" + namespace() + "/" + name + "/tree/main?recursive=true"
     while url:
         body, url = _get_json(url)
         if not isinstance(body, list):

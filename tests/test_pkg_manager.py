@@ -68,12 +68,19 @@ class FakeHub:
             body = [{"id": "tailot/" + name} for name in self.catalog]
             return FakeResponse(200, json_body=body)
         if "/tree/main" in url:
-            name = url.split("/api/datasets/", 1)[1].split("/", 1)[0]
+            tail = url.split("/api/datasets/", 1)[1]
+            prefix = pkg_manager.namespace() + "/"
+            if tail.startswith(prefix):
+                tail = tail[len(prefix):]
+            name = tail.split("/", 1)[0]
             body = [{"type": "file", "path": path}
                     for path in self.files.get(name, {})]
             return FakeResponse(200, json_body=body)
         if "/resolve/main/" in url:
             tail = url.split("/datasets/", 1)[1]
+            prefix = pkg_manager.namespace() + "/"
+            if tail.startswith(prefix):
+                tail = tail[len(prefix):]
             name, _, path = tail.partition("/resolve/main/")
             if path == pkg_manager.MANIFEST_NAME:
                 manifest = self.manifests.get(name)
