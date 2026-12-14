@@ -32,14 +32,19 @@ RULE_WIDTH = 51
 
 
 def build_receipt(outcome: Dict[str, Any], gateway_name: str,
-                  seconds: float, lang: str) -> Dict[str, Any]:
+                  seconds: float, lang: str, question: str = "") -> Dict[str, Any]:
     """The receipt fields of one outcome, restated in the stable key order.
 
     The answer is the verdict's own answer field when it carries one. Some
     verdicts fold the answer into the reply instead and leave no separate
     field; then the first line of the reply is the answer, so a copied receipt
-    is self-contained. A refused question keeps the empty answer and the state
-    that says so: the receipt shows what came back, never a fabricated answer.
+    is self-contained. The question is the outcome's own when it carries one,
+    and the question the session asked otherwise: a bundle whose pipeline
+    answers without engine asks carries no question of its own in the outcome.
+    The engine state falls back to the verdict's own status for the same
+    reason: a verdict that IS the engine state carries its status there. A
+    refused question keeps the empty answer and the state that says so: the
+    receipt shows what came back, never a fabricated answer.
     """
     final = outcome.get("final")
     if not isinstance(final, dict):
@@ -50,11 +55,11 @@ def build_receipt(outcome: Dict[str, Any], gateway_name: str,
         answer = reply_lines[0] if reply_lines else ""
     assurance = final.get("assurance")
     return {
-        "question": outcome.get("question", ""),
+        "question": str(outcome.get("question") or question or ""),
         "lang": lang,
         "answer": answer,
         "state": final.get("state") or final.get("status") or "NONE",
-        "engine": final.get("engine_status") or "UNKNOWN",
+        "engine": final.get("engine_status") or final.get("status") or "UNKNOWN",
         "assurance": assurance if assurance is not None else 0,
         "seconds": seconds,
         "gateway": gateway_name,

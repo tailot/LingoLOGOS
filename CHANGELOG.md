@@ -27,6 +27,15 @@ All user-visible changes of this project are documented in this file.
   at the folder of the topology itself, and an installed engine answers from
   the first ask:
   `lllayer --topology-config <package home>/datasets/<package>/topology.json`.
+- **The answer receipt keeps its promise on every bundle.** The receipt of a
+  `/ask` answer used to print an empty question and `engine: UNKNOWN` for a
+  bundle whose pipeline answers without engine asks (the math engine is one):
+  its outcome carries no question of its own, and its verdict status IS the
+  engine state. The receipt now restates the question the session asked when
+  the outcome carries none, and the verdict status as the engine state for the
+  same reason; the route line above it tells the same story in three honest
+  states: the in-process ways, the bundled subprocess ask, and a bundle that
+  answered in this process without any engine ask at all.
 
 ## 0.2.1 — 2026-12-13
 

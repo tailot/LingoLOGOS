@@ -802,7 +802,7 @@ report, `--show-topology`, exit code 2 with a single English line on stderr and 
 query that needs no `--node-id`, the turn that still does, the stderr warning of the silent generic
 fallback, and the turn path unchanged when no query flag is present.
 
-The interactive session adds `tests/test_lllayer_repl.py` (51 tests): the routed session with the
+The interactive session adds `tests/test_lllayer_repl.py` (53 tests): the routed session with the
 topology banner, the `/routes` and `/nodes` listings, the refusal that suggests the closest declared
 name, the runtime `/format` switch, the clean exit on end of stdin, the unknown command that keeps the
 session serving, the help listing, the generic session without a topology, the missing topology refused
@@ -1543,7 +1543,7 @@ pays nothing for it, and the single HTTP seam (`_http_get`, over `httpx`, which 
 carries) is what the tests replace with a fake hub. `tests/test_pkg_manager.py` (22 tests) locks all
 of this without a network.
 
-`tests/test_lllayer_repl.py` (51 tests) locks all of this, including the five `/reply` tests, the
+`tests/test_lllayer_repl.py` (53 tests) locks all of this, including the five `/reply` tests, the
 `/ask` tests of section 7.10, the nine default gateway tests of section 7.11, the three `/status`
 tests, the four answer receipt tests of section 7.10, the eight history tests of this section, the five
 micro-UX tests, and the two gate tests that a piped envelope still answers as an envelope and that
@@ -1608,8 +1608,14 @@ the `/ask` output, not in the verdict.
 `src/lingologos_orchestrator/answer_receipt.py`: question, lang, answer, state, engine, assurance, seconds
 and gateway, between two dashed rules. The block is a record, not a verdict: it restates the fields the
 answer printer already computed and never recomputes them, it prints for a refused question too, and
-`/format json` carries it as the `receipt` key of the same answer object. A user can copy the whole block
-into a report as it is.
+`/format json` carries it as the `receipt` key of the same answer object. Two honest fallbacks keep the
+record complete on every bundle: the question is the outcome's own when it carries one and the question
+the session asked otherwise, and the engine state falls back to the verdict's own status, because a bundle
+whose pipeline answers without engine asks carries neither in its outcome. The route line above the
+receipt tells the same story in three honest states: it names the way every engine that answered
+in-process was called, says so when the asks ran the bundled subprocess ask, and says so when the bundle
+answered in this process without any engine ask at all. A user can copy the whole block into a report as
+it is.
 
 `tests/test_gateway_bridge.py` (11 tests, one `slow`) locks all of this against a fake bundle built in a
 temporary folder, and the slow golden test checks the real bundle: the in-process ask and the bundled

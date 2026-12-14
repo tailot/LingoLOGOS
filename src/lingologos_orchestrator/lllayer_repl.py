@@ -250,12 +250,13 @@ def print_banner(binding: Optional[TopologyBinding], grammar: str, output_format
     print("commands: " + " ".join(INTERNAL_COMMANDS))
 
 
-def print_gateway_answer(outcome, gateway, seconds, output_format, lang):
+def print_gateway_answer(outcome, gateway, seconds, output_format, lang, question=""):
     """Prints the answer of one gateway session: the reply, the verdict, the route.
 
     The route lines are the honest part: they name the way every engine that
-    answered in-process was called, and say so when every ask ran the bundled
-    subprocess ask instead. The receipt appended at the end is the shareable
+    answered in-process was called, say so when the asks ran the bundled
+    subprocess ask, and say so when the bundle answered in this process without
+    any engine ask at all. The receipt appended at the end is the shareable
     record built by answer_receipt.py; it restates these fields, never
     recomputes them, and it prints for a refused question too.
     """
@@ -263,11 +264,11 @@ def print_gateway_answer(outcome, gateway, seconds, output_format, lang):
     if not isinstance(final, dict):
         final = {}
     inlined = gateway.inlined
-    receipt = build_receipt(outcome, gateway.package_name, seconds, lang)
+    receipt = build_receipt(outcome, gateway.package_name, seconds, lang, question)
     if output_format == "json":
         route = {domain + " " + path: label for (domain, path), label in inlined.items()}
         print(json.dumps({
-            "question": str(outcome.get("question") or ""),
+            "question": str(receipt["question"]),
             "path": str(outcome.get("path") or "direct"),
             "reply": str(outcome.get("reply") or ""),
             "final": final,
@@ -301,11 +302,16 @@ def print_gateway_answer(outcome, gateway, seconds, output_format, lang):
         answer = str(final.get("answer_text") or final.get("answer") or "")
         if answer:
             print("  answer: " + answer)
+    subprocess_asks = int(getattr(gateway, "subprocess_asks", 0))
     if inlined:
         for (domain, path), label in sorted(inlined.items()):
             print("  engine: " + domain + " " + path + " answered in-process via " + label)
-    else:
+    if inlined and subprocess_asks:
+        print("  engines: " + str(subprocess_asks) + " further ask(s) ran the bundled subprocess ask")
+    elif subprocess_asks:
         print("  engines: every ask ran the bundled subprocess ask")
+    elif not inlined:
+        print("  engines: the bundle answered in this process; no engine ask went through the bridge")
     if outcome.get("detected"):
         print("  detected: the engines note findings about their own verdict")
     for line in render_receipt(receipt):
@@ -494,7 +500,8 @@ def run_interactive_repl(args, node_dir: Optional[Path]) -> int:
                 for entry in gateway.report[reported:]:
                     print("lllayer: " + entry, file=sys.stderr)
                 print_gateway_answer(outcome, gateway,
-                                     round(time.time() - started, 3), output_format, lang)
+                                     round(time.time() - started, 3), output_format, lang,
+                                     question)
                 # The ask joins the history with its answer, or its state when the
                 # reply carries no separate answer (a refusal keeps the state). The
                 # answer falls back to the first reply line, as the receipt does, so

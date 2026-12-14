@@ -316,6 +316,9 @@ class GatewayBridge:
         self.report: List[str] = []
         #: The adapter keys answered in-process so far, mapped to the candidate that served.
         self.inlined: Dict[Tuple[str, str], str] = {}
+        #: The engine asks that ran the bundled subprocess ask, so the answer printer
+        #: can say honestly when a bundle answered without any engine ask at all.
+        self.subprocess_asks: int = 0
         self._package: Any = None
         self._root: Optional[Path] = None
         self._bridge: Any = None
@@ -403,6 +406,7 @@ class GatewayBridge:
         """
         path_text = str(path or "direct")
         if not self.inline or path_text != "direct":
+            self.subprocess_asks += 1
             return self._original_ask(domain, path, sentence, lang=lang, timeout=timeout)
         key = (str(domain), path_text)
         started = time.time()
@@ -429,4 +433,5 @@ class GatewayBridge:
                       "; ".join(candidate.label + ": " + (candidate.reason or "no outcome")
                                 for candidate in self._routes[key] if candidate.disabled)
                       or "no candidate"))
+        self.subprocess_asks += 1
         return self._original_ask(domain, path, sentence, lang=lang, timeout=timeout)

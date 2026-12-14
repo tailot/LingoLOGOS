@@ -462,6 +462,53 @@ def test_answer_receipt_renders_a_stable_copyable_block():
                      "engine", "assurance", "seconds", "gateway"]
 
 
+def test_answer_receipt_falls_back_when_the_bundle_asks_no_engine():
+    """The math-shape outcome: the pipeline answers without engine asks, so the outcome
+    carries no question of its own and the verdict status IS the engine state. The
+    receipt keeps its promise by restating what the session knows."""
+    from lingologos_orchestrator.answer_receipt import build_receipt
+
+    outcome = {
+        "dossier": {},
+        "records": [],
+        "final": {"status": "VERIFIED", "assurance": 3, "answer": {2, 3},
+                  "answer_text": "{2, 3}", "reasons": [], "detected": []},
+    }
+    receipt = build_receipt(outcome, "lingologos_math", 0.247, "it",
+                            question="solve x^2 - 5*x + 6 = 0 for x")
+    assert receipt["question"] == "solve x^2 - 5*x + 6 = 0 for x"
+    assert receipt["answer"] == "{2, 3}"
+    assert receipt["state"] == "VERIFIED"
+    assert receipt["engine"] == "VERIFIED"
+    assert receipt["assurance"] == 3
+
+
+def test_engines_line_names_the_way_the_answer_served(capsys):
+    """The route lines are honest about all three ways an answer can serve: engine asks
+    answered in-process, the bundled subprocess ask, and a bundle whose pipeline
+    answered in this process without any engine ask at all."""
+    from lingologos_orchestrator.lllayer_repl import print_gateway_answer
+
+    outcome = {"path": "direct", "reply": "r", "final": {"status": "VERIFIED"}}
+
+    class _Gateway:
+        package_name = "fake"
+
+        def __init__(self, inlined, subprocess_asks):
+            self.inlined = inlined
+            self.subprocess_asks = subprocess_asks
+
+    print_gateway_answer(outcome, _Gateway({("math", "direct"): "the package pipeline.run"},
+                                           0), 0.1, "tree", "it", "q")
+    assert "answered in-process via the package pipeline.run" in capsys.readouterr().out
+
+    print_gateway_answer(outcome, _Gateway({}, 2), 0.1, "tree", "it", "q")
+    assert "every ask ran the bundled subprocess ask" in capsys.readouterr().out
+
+    print_gateway_answer(outcome, _Gateway({}, 0), 0.1, "tree", "it", "q")
+    assert "no engine ask went through the bridge" in capsys.readouterr().out
+
+
 def test_repl_ask_carries_a_copyable_receipt():
     result = run_lllayer(
         ["--interactive"], stdin_text="/ask quanto fa 1/2 + 1/3\n/esc\n")
