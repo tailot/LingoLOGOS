@@ -932,6 +932,47 @@ Section 7.8 of `doc/TECHNICAL_DOCUMENTATION.md` states the invariants and the
 measured commands, section 7.10 states the gateway bridge: its capability contract, its shape guard
 and its honest fallback, and section 7.11 states the default gateway.
 
+A published package is fetched from the session and used from the first ask. The journey of a fresh
+home, one install, one answer — the engine package answers through the session:
+
+```bash
+lllayer
+> /pkg list
+> /pkg install math-stratum        # pulls lingologos-math with it
+> /pkg status
+
+lllayer --topology-config "$HOME/.lllayer/datasets/lingologos-math/topology.json"
+> /ask solve x^2 - 5*x + 6 = 0 for x
+gateway answer (direct path, 0.074 s):
+  state: VERIFIED   assurance: 3
+  answer: {2, 3}
+  engines: the bundle answered in this process; no engine ask went through the bridge
+--- answer receipt --------------------------------
+  question:  solve x^2 - 5*x + 6 = 0 for x
+  ...
+```
+
+What each kind is for once it sits under `~/.lllayer/datasets/`:
+
+- **engine** packages (`lingologos-math`, `lingologos-physics`, `lingologos-struc`, `lingologos-music`,
+  `lingologos-genesis`) answer through the session: start `lllayer` with `--topology-config` naming the
+  installed topology and `/ask` it; the gateway is found by capability, so the installed folder answers
+  wherever it sits.
+- **stratum** packages read the engine they depend on with the tool of their folder: name the installed
+  engine with the environment variable of the stratum and run `tools/ask.py`.
+
+  ```powershell
+  $env:LINGOLOGOS_STRATUM_MATH_ROOT = "$HOME/.lllayer/datasets/lingologos-math"
+  python "$HOME/.lllayer/datasets/math-stratum/tools/ask.py" --lang it "risolvi x^2 - 5*x + 6 = 0 per x"
+  ```
+
+- **corpus** packages (`lingologos-life`, `lingologos-refinge`, `lingologos-codex`, `lingologos-geometry`,
+  `lingologos-3d2d`) are data: the files arrive under `~/.lllayer/datasets/<name>/` for the tools, the
+  trainers and the sessions that read them.
+- **topology** packages (`codex-python`, `lingologos-thinkingpython`) carry a topology over the corpus
+  package they depend on; the topology file sits in the installed folder and `--topology-config` names
+  it like any other.
+
 ---
 
 ## 13. Edge-NSAC Dynamic Board Topology (Single-Chip vs Multi-Chip)

@@ -2,7 +2,7 @@
 
 All user-visible changes of this project are documented in this file.
 
-## Unreleased
+## 0.3.0 — 2026-12-14
 
 - **The package manager of the hub (`/pkg`).** The interactive session can
   now fetch the published datasets of the project like a package manager:
