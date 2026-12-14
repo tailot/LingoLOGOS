@@ -823,9 +823,10 @@ one, the plain hint when none is near, and the help examples), and the two gate
 tests: piped stdin without
 `--interactive` never opens the REPL, and `--one-shot` keeps the classic query behaviour.
 
-The in-process gateway bridge adds `tests/test_gateway_bridge.py` (10 tests, one of them `slow`): nine
+The in-process gateway bridge adds `tests/test_gateway_bridge.py` (11 tests, one of them `slow`): ten
 fast tests drive a fake bundle built in a temporary folder that carries the capability contract and
-nothing else — discovery by capability, the two honest discovery refusals, the direct ask answered
+nothing else — discovery by capability, the walk that anchors at the topology folder when the declared
+executable resolves nowhere, the two honest discovery refusals, the direct ask answered
 in-process through the adapter tool, the `--in-process` adapter that prefers the tool and forwards the
 language, the foreign outcome shape that falls back to the bundled subprocess ask, the stratum path that
 is never inlined, inline off keeping every ask the subprocess, and the pipeline outcome returned whole —
@@ -1572,8 +1573,11 @@ topology folder, its parents and the working directory, and the walk looks at ev
 is probed against the capability contract `GATEWAY_CAPABILITY = ("pipeline.run", "agents.run_step",
 "bridge.ask", "bridge.verdict_of", "bridge.ADAPTERS")`. The first package that carries the whole contract
 is the gateway of this topology; when none does, `GatewayBridgeError` names the folder it walked up from
-and the session keeps serving. A relative executable that resolves nowhere is walked from anyway, so the
-refusal is honest rather than a crash. When the session declares no topology at all the walk never runs:
+and the session keeps serving. When the executable resolves nowhere from those three places, the walk
+anchors at the folder of the topology itself: a published package keeps the topology it was written
+with, and the folder it arrives under can carry another name, but its gateway lives next to the
+topology or above it, so an installed engine is discovered by capability like any other. When the
+session declares no topology at all the walk never runs:
 the built-in default gateway of section 7.11 serves `/ask` instead, and a topology that is declared but
 whose discovery fails is still refused as before, never silently served by the fallback.
 
@@ -1607,7 +1611,7 @@ answer printer already computed and never recomputes them, it prints for a refus
 `/format json` carries it as the `receipt` key of the same answer object. A user can copy the whole block
 into a report as it is.
 
-`tests/test_gateway_bridge.py` (10 tests, one `slow`) locks all of this against a fake bundle built in a
+`tests/test_gateway_bridge.py` (11 tests, one `slow`) locks all of this against a fake bundle built in a
 temporary folder, and the slow golden test checks the real bundle: the in-process ask and the bundled
 subprocess ask return the same `status`, `assurance`, `answer_text` and `problem` for the same sentence.
 
@@ -2067,7 +2071,7 @@ A package that carries the whole contract is the gateway of the topology; a pack
 
 So an author can satisfy the contract, here is exactly what the walk does (`discover_gateway` in the bridge module):
 
-1. The first `instances[].executable` of the topology is resolved against the folder of the topology, then every folder above it, then the working directory (`_resolve_folder`); a relative executable that resolves nowhere is walked from anyway, so the refusal is honest rather than a crash.
+1. The first `instances[].executable` of the topology is resolved against the folder of the topology, then every folder above it, then the working directory (`_resolve_folder`); when it resolves nowhere, the walk anchors at the folder of the topology itself, so a published package whose topology kept the paths of its repository folder is still discovered by capability.
 2. From that folder the walk looks at every folder up to `MAX_ROOT_HOPS = 4` levels above: a probe, not a crawl.
 3. At each folder, every package that lives directly inside it (a directory with an `__init__.py`) is probed against the contract; the folder is made importable before the probe.
 4. The first package that carries the whole contract is the gateway. When none does, `GatewayBridgeError` names the folder it walked up from and `/ask` refuses honestly.

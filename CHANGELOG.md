@@ -19,6 +19,14 @@ All user-visible changes of this project are documented in this file.
   with the folders of its declared dependencies on the import path, so a
   dependency is simply a dependency. No new dependency: the hub is
   reached through `httpx`, which the package already carries.
+- **Discovery follows the topology, not the working directory.** The
+  capability walk of `/ask` used to anchor at the working directory when the
+  executable a topology writes resolves nowhere, so an installed package —
+  whose topology keeps the paths of its repository folder, and arrives under
+  another name — was never found, and `/ask` refused it. The walk now anchors
+  at the folder of the topology itself, and an installed engine answers from
+  the first ask:
+  `lllayer --topology-config <package home>/datasets/<package>/topology.json`.
 
 ## 0.2.1 — 2026-12-13
 

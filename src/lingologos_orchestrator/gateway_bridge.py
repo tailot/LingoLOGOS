@@ -12,7 +12,11 @@ Discovery
     executable is walked up at most ``MAX_ROOT_HOPS`` folders; at every folder,
     every package that lives directly inside it is probed against
     ``GATEWAY_CAPABILITY``. The first package that carries the whole contract is
-    the gateway of this topology.
+    the gateway of this topology. When the executable does not resolve from the
+    folder of the topology, its parents or the working directory, the walk
+    starts from the folder of the topology itself: a published package keeps
+    the topology it was written with, and the folder it arrives under can
+    carry another name, but its gateway lives next to the topology or above it.
 
 Inline engines
     When inline is on, the engine ask of the bundle is wrapped for the session:
@@ -135,13 +139,15 @@ def _call_parameters(function: Any) -> Dict[str, Any]:
         return {}
 
 
-def _resolve_folder(topology_path: Path, executable: str) -> Path:
+def _resolve_folder(topology_path: Path, executable: str) -> Optional[Path]:
     """The folder the executable of a topology lives in, resolving relative paths honestly.
 
     A relative executable is tried against the folder of the topology, then every
     folder above it, then the working directory: the three places a topology path
-    can mean from. When none of them holds the file, the first candidate folder is
-    returned anyway and the walk simply finds nothing there.
+    can mean from. Returns None when none of them holds the file or its folder:
+    a published package keeps the topology it was written with, and the folder it
+    arrives under can carry another name, so the caller anchors the walk at the
+    topology folder instead of at a guess.
     """
     candidate = Path(executable)
     if candidate.is_absolute():
@@ -153,7 +159,7 @@ def _resolve_folder(topology_path: Path, executable: str) -> Path:
             return located.parent
         if located.parent.is_dir():
             return located.parent
-    return (Path.cwd() / candidate).parent
+    return None
 
 
 def discover_gateway(topology_path) -> Tuple[Any, Path, List[str]]:
@@ -162,6 +168,10 @@ def discover_gateway(topology_path) -> Tuple[Any, Path, List[str]]:
     Returns the imported package, the folder it lives in, and the probe report of
     the walk. Raises :class:`GatewayBridgeError` when the topology declares no
     executable or when no package on the walk carries the capability contract.
+    The walk starts at the folder of the resolved executable; when the executable
+    resolves nowhere, it starts at the folder of the topology itself, so a
+    published package whose topology kept the paths of its repository folder is
+    still discovered by capability.
     """
     path = Path(topology_path)
     lines: List[str] = []
@@ -176,8 +186,18 @@ def discover_gateway(topology_path) -> Tuple[Any, Path, List[str]]:
             break
     if not executable:
         raise GatewayBridgeError("the topology at %s declares no executable" % path)
-    start = _resolve_folder(path, executable).resolve()
-    lines.append("gateway discovery: the executable %r sits in %s" % (executable, start))
+    resolved = _resolve_folder(path, executable)
+    if resolved is None:
+        # The executable does not sit where the topology writes it: a published
+        # package keeps the topology of its repository folder, and the folder it
+        # arrives under can carry another name. The folder of the topology is the
+        # honest anchor: the gateway of a topology lives next to it or above it.
+        start = path.parent.resolve()
+        lines.append("gateway discovery: the executable %r does not resolve, the walk starts from the topology folder %s"
+                     % (executable, start))
+    else:
+        start = resolved.resolve()
+        lines.append("gateway discovery: the executable %r sits in %s" % (executable, start))
     folders = [start] + list(start.parents)[:MAX_ROOT_HOPS]
     for folder in folders:
         for name in _packages_in(folder):

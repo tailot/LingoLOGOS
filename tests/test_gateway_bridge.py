@@ -219,6 +219,25 @@ def test_discovery_raises_when_no_package_carries_the_capability(tmp_path, clean
     assert "no package carrying the gateway capability" in str(info.value)
 
 
+def test_discovery_starts_from_the_topology_folder_when_the_executable_does_not_resolve(
+        tmp_path, clean_imports):
+    """A published package keeps the topology of its repository folder, under another name:
+    the executable resolves nowhere, and the walk must still find the gateway that lives
+    next to the topology instead of anchoring at the working directory."""
+    topology = _build_fake_bundle(tmp_path, "fakegateway_unresolved")
+    data = json.loads(topology.read_text(encoding="utf-8"))
+    data["instances"][0]["executable"] = "elsewhere/agents/fake_agent"
+    topology.write_text(json.dumps(data), encoding="utf-8")
+    bridge = GatewayBridge(topology)
+    bridge.open()
+    try:
+        assert bridge.package_name == "fakegateway_unresolved"
+        assert any("does not resolve" in line for line in bridge.report)
+        assert any("carries the capability" in line for line in bridge.report)
+    finally:
+        bridge.close()
+
+
 def test_discovery_raises_when_the_topology_declares_no_executable(tmp_path, clean_imports):
     topology = tmp_path / "topology.json"
     topology.write_text(json.dumps({"instances": []}), encoding="utf-8")
