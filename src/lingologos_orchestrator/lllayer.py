@@ -25,6 +25,7 @@ from .lllayer_text import (
     route_topology_edge,
 )
 from .lllayer_repl import run_interactive_repl
+from .lllayer_daemon import DAEMON_PROTOCOL_VERSION, run_daemon
 
 # Node response generation lives in node_reply so the REPL can reuse it without importing
 # this module back. The names are re-exported here because tests and external callers have
@@ -353,6 +354,9 @@ def main() -> int:
             "\n"
             "  # node turn mode: the orchestrator pipes one envelope on stdin\n"
             "  lllayer --node-id agente_alfa --role proponent --node-dir datasets/agente_alfa\n"
+            "\n"
+            "  # daemon mode: a resident listener for web services (loopback by default)\n"
+            "  lllayer --daemon --listen 127.0.0.1:8765\n"
         ),
     )
     parser.add_argument("--node-id", default=None, help="Arbitrary node identifier (required in turn mode; text queries default to \"query\").")
@@ -409,7 +413,80 @@ def main() -> int:
             "reuse one process across many turns."
         ),
     )
+    parser.add_argument(
+        "--daemon",
+        action="store_true",
+        help=(
+            "Daemon mode: bind a socket and stay up, answering one JSON line request per client "
+            "(protocol " + DAEMON_PROTOCOL_VERSION + ") instead of reading stdin. Used by web "
+            "services; the listen address, token and capabilities are set with the daemon flags."
+        ),
+    )
+    parser.add_argument(
+        "--listen",
+        default=None,
+        help=(
+            "Address the daemon binds, HOST:PORT (default 127.0.0.1:8765; port 0 picks an "
+            "ephemeral port; IPv6 literals travel in brackets). Requires --daemon."
+        ),
+    )
+    parser.add_argument(
+        "--token",
+        default=None,
+        help=(
+            "Shared secret the daemon requires in the handshake; mandatory when listening on a "
+            "non loopback address. Requires --daemon."
+        ),
+    )
+    parser.add_argument(
+        "--allow",
+        default=None,
+        help=(
+            "Capabilities the daemon exposes: route,ask,reply (default: all three; route is "
+            "always served). Requires --daemon."
+        ),
+    )
     args = parser.parse_args()
+
+    # Daemon mode owns the whole process, so it cannot share it with the query
+    # modes, the REPL or the resident stdin protocol; the daemon-only flags mean
+    # nothing without it. Every conflict is a clean message and exit code 2.
+    if args.daemon:
+        daemon_conflicts = []
+        if args.data is not None:
+            daemon_conflicts.append("--data")
+        if args.data_file is not None:
+            daemon_conflicts.append("--data-file")
+        if args.route is not None:
+            daemon_conflicts.append("--route")
+        if args.show_topology:
+            daemon_conflicts.append("--show-topology")
+        if args.serve:
+            daemon_conflicts.append(SERVE_FLAG)
+        if args.interactive:
+            daemon_conflicts.append("--interactive")
+        if args.one_shot:
+            daemon_conflicts.append("--one-shot")
+        if daemon_conflicts:
+            print(
+                "lllayer: --daemon cannot be combined with " + ", ".join(daemon_conflicts),
+                file=sys.stderr,
+            )
+            return 2
+    else:
+        stray_daemon_flags = []
+        if args.listen is not None:
+            stray_daemon_flags.append("--listen")
+        if args.token is not None:
+            stray_daemon_flags.append("--token")
+        if args.allow is not None:
+            stray_daemon_flags.append("--allow")
+        if stray_daemon_flags:
+            print(
+                "lllayer: " + ", ".join(stray_daemon_flags) + " require --daemon",
+                file=sys.stderr,
+            )
+            return 2
 
     query_mode = (
         args.data is not None
@@ -420,13 +497,19 @@ def main() -> int:
     # Interactive REPL gate: the session opens only when nothing else was asked for
     # explicitly and the user sits on a real terminal (or forces it with --interactive).
     # Piped stdin is the orchestrator, scripts and CI, so they never see the REPL;
-    # --one-shot opts out explicitly, --data/--data-file/--route/--serve win over it.
+    # --one-shot opts out explicitly, --data/--data-file/--route/--serve/--daemon
+    # win over it.
     repl_mode = (
         not args.serve
+        and not args.daemon
         and not query_mode
         and not args.one_shot
         and (args.interactive or sys.stdin.isatty())
     )
+    if args.daemon:
+        # Daemon mode: the listener owns the process; no node id or node dir is
+        # needed, and the topology (when given) is loaded once by the daemon.
+        return run_daemon(args)
     if not query_mode and not repl_mode and args.node_id is None:
         # Turn mode signs every envelope with the node id, so it stays mandatory there.
         parser.error("the following arguments are required: --node-id (turn mode)")

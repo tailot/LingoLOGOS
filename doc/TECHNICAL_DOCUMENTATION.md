@@ -823,6 +823,17 @@ one, the plain hint when none is near, and the help examples), and the two gate
 tests: piped stdin without
 `--interactive` never opens the REPL, and `--one-shot` keeps the classic query behaviour.
 
+The daemon adds `tests/test_lllayer_daemon.py` (16 tests): the listen address parse that accepts
+`HOST:PORT` and bracketed IPv6 literals and refuses everything else, the loopback judgement that counts
+only what is provably local, the capability parse that always keeps `route`, the start-up refusals (the
+bad address, the unknown capability, the flags that never combine, the network bind without a token),
+the two session unit tests (route and ask without a topology, route with a topology and the answer to
+the target node), and the nine listener tests driven against real spawned daemons over real sockets:
+the handshake-ping-bye-shutdown cycle that ends with exit code 0, the route and ask over a socket, the
+topology session that declares itself in the hello, the foreign protocol refused at the handshake, the
+token flow (absent, wrong and right), the malformed requests that keep the session usable, the
+capability gate that refuses what `--allow` did not name, and the idle sweep.
+
 The in-process gateway bridge adds `tests/test_gateway_bridge.py` (11 tests, one of them `slow`): ten
 fast tests drive a fake bundle built in a temporary folder that carries the capability contract and
 nothing else — discovery by capability, the walk that anchors at the topology folder when the declared
@@ -1453,8 +1464,8 @@ prompt through the same `route_text` entry point the one-shot query uses. The RE
 the router, never a second router: the mask of section 7.2, the four checks of section 7.8 and the
 refusal rules are byte for byte the same, and no edge is ever inferred.
 
-**The gate.** The session opens only when all of these hold: no `--serve`, no query flag
-(`--data`, `--data-file`, `--route`, `--show-topology`), no `--one-shot`, and either a real terminal
+**The gate.** The session opens only when all of these hold: no `--serve`, no `--daemon` (section
+7.12), no query flag (`--data`, `--data-file`, `--route`, `--show-topology`), no `--one-shot`, and either a real terminal
 (`sys.stdin.isatty()`) or an explicit `--interactive`. Piped stdin is the orchestrator, the scripts and
 CI, so `NodeProcessRunner`, the serve protocol and the turn path never see the REPL and keep the
 classic behaviour untouched; `--one-shot` opts out explicitly from a terminal, and `--data` or
@@ -1667,6 +1678,65 @@ arithmetic including the spoken forms, the marked approximation, the honest refu
 without a value, the SMT-LIB block checked by the built-in verifier (SAT, UNSAT and the prose around
 the block), and the three REPL-level tests (the banner announcement, the served answer end to end and
 the refused non-question).
+
+### 7.12 Daemon Mode: The Resident Listener for Web Services (`--daemon`)
+
+`--serve` is the resident face of `lllayer` for the orchestrator: one process per node, JSON lines over
+standard streams, protocol `lllayer-serve-v1`. A web service cannot sit on the other end of a pipe, so
+`src/lingologos_orchestrator/lllayer_daemon.py` adds the network face: `lllayer --daemon` binds a
+socket (loopback by default, `127.0.0.1:8765`) and stays up, answering every connected client through
+the same router, the same gateway and the same honest refusals the REPL uses. It is a shell around the
+router, never a second router, and it is its own protocol line: `lllayer-daemon-v1` never touches the
+serve protocol, whose bytes stay as they were.
+
+**The protocol, client first.** Lines of JSON in both directions, one request answered by one response
+line, and the client speaks first: a client connects and opens the session with a handshake line naming
+the protocol version (and the shared token when the daemon requires one), the daemon answers with a
+hello line carrying the protocol, the capabilities, the token state, the declared topology when one is
+loaded, and the gateway kind. The daemon says nothing before the client says something, so a port scan
+that only connects learns nothing. A client that names another protocol gets one honest error line and
+the connection closes; a malformed line (broken JSON, a non-object, an unknown request type) comes back
+as an error line and the connection stays usable, because a confused client is not a hostile one.
+
+**What a session serves.** `route` sends a sentence and gets the `RoutedTree` back whole (grammar,
+tree, skeleton, symbols, steps, evidence, model, validity) through the same `route_text` entry point
+the REPL and `--data` use. `ask` sends a question, optionally with a language, and gets the gateway
+answer with its routing notes. `reply` answers a node with the envelope the node produces, built
+exactly like the REPL `/reply` builds it, on the last routed sentence or on a named node. `ping`
+answers `pong`, `bye` closes that one connection, and `shutdown` acknowledges and ends the daemon with
+exit code 0. Every failure is an error line that says what happened; the session keeps serving.
+
+**Capabilities, decided at start-up.** `route` is always served; `ask` and `reply` are exposed unless
+`--allow` narrows them to a named list, and a request for a capability the daemon does not expose
+comes back as an honest error naming `--allow`. An unknown name in `--allow` is refused at start-up by
+name, so a typo never silently narrows the session. The daemon never configures itself from inside a
+session: one topology per daemon process, loaded once at start-up, and a topology that does not load
+is a start-up error (one English line on stderr, exit code 2) rather than a per-request one.
+
+**Security, two independent closures.** A token, set with `--token`, is required in the handshake
+whenever the daemon listens on a non-loopback address; the check happens before the bind, so a network
+facing daemon never opens a socket without the token that would guard it, and the comparison is
+constant time. Loopback means `localhost` and the loopback addresses; anything the daemon cannot prove
+local, including `0.0.0.0` and hostnames, counts as network facing and demands the token. Requests are
+served one at a time in a single selector thread, so the reused Z3 solver is never observed by two
+clients at once. Idle connections are swept after 300 seconds, a request line is capped at 1 MiB so a
+client that never sends a newline cannot grow the buffer without bound, and Ctrl+C or a shutdown
+request ends the daemon deterministically.
+
+**The start-up contract.** The flags are `--daemon` (the mode), `--listen HOST:PORT` (the address,
+port 0 picking an ephemeral port, IPv6 literals in brackets), `--token` (the shared secret) and
+`--allow` (the capability list). They own the whole process: `--daemon` cannot combine with `--data`,
+`--data-file`, `--route`, `--show-topology`, `--serve`, `--interactive` or `--one-shot`, and
+`--listen`, `--token` or `--allow` require `--daemon`; every conflict is a clean message and exit
+code 2. When the bind succeeds the daemon emits one `listening` JSON line on stdout (the real address,
+the capabilities, the token state) and the human announcement on stderr, so a script can read the real
+port and a person can still see what started; a bind failure exits with code 2. In daemon mode neither
+`--node-id` nor `--node-dir` is required, and the dispatch happens before the turn-mode checks of
+section 7.7, exactly as the REPL dispatch does.
+
+`tests/test_lllayer_daemon.py` (16 tests) locks all of this: the parse rules at unit level, the
+session behaviour with and without a topology, and the listener driven end to end over real sockets by
+real spawned daemons on ephemeral ports.
 
 ---
 

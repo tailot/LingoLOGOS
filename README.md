@@ -973,6 +973,31 @@ What each kind is for once it sits under `~/.lllayer/datasets/`:
   package they depend on; the topology file sits in the installed folder and `--topology-config` names
   it like any other.
 
+`lllayer` also runs as a daemon for web services: `--daemon` binds a socket and stays up, answering
+every connected client with the same router, the same gateway and the same honest refusals the REPL
+uses. The protocol is line-delimited JSON and client-first: the client opens the session with a
+handshake naming the protocol version, the daemon answers with a hello describing what the session
+serves, and every later line is one request (`route`, `ask`, `reply`, `ping`, `bye`, `shutdown`)
+answered by one response line. A malformed request comes back as an error line and the connection
+stays usable; a client that names another protocol is refused and dropped.
+
+```bash
+# loopback only, the safe default: nothing on the network can reach it
+lllayer --daemon --topology-config config/topology.json
+{"type": "listening", "protocol": "lllayer-daemon-v1", "host": "127.0.0.1", "port": 8765, "capabilities": ["route", "ask", "reply"], "token_required": false}
+```
+
+`--listen HOST:PORT` moves the daemon (port 0 picks an ephemeral port, IPv6 literals travel in
+brackets), `--allow route,ask,reply` narrows what it exposes (`route` is always served, and a request
+for what `--allow` did not name comes back as an honest refusal), and `--token` sets the shared
+secret. A token is mandatory whenever the daemon listens on a non-loopback address — the check happens
+before the bind — and it travels in the handshake, compared in constant time. Requests are served one
+at a time in a single thread, idle connections are swept, and a `shutdown` request (or Ctrl+C) ends
+the daemon with exit code 0. The daemon speaks its own protocol line, `lllayer-daemon-v1`, and never
+touches the resident `--serve` protocol the orchestrator uses; the two never mix in one process.
+Section 7.12 of `doc/TECHNICAL_DOCUMENTATION.md` states the protocol, the capability gate and the
+security model in full.
+
 ---
 
 ## 13. Edge-NSAC Dynamic Board Topology (Single-Chip vs Multi-Chip)
