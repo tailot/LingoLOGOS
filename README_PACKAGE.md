@@ -53,9 +53,29 @@ package. Point the REPL at the installed topology and ask:
 lllayer --topology-config "$HOME/.lllayer/datasets/lingologos-math/topology.json"
 ```
 
+## Serve a web service
+
+`lllayer --daemon` binds a socket instead of reading the terminal and stays up,
+answering every connected client with the same router, the same gateway and the
+same honest refusals the REPL uses. The protocol is line-delimited JSON and
+client-first: the client opens the session with a handshake naming the protocol
+version, the daemon answers with a hello describing what the session serves, and
+every later line is one request (`route`, `ask`, `reply`, `ping`, `bye`,
+`shutdown`) answered by one response line.
+
+```bash
+# loopback only, the safe default: nothing on the network can reach it
+lllayer --daemon --topology-config datasets/genesis/topology.json
+```
+
+`--listen HOST:PORT` moves the daemon (port 0 picks an ephemeral port),
+`--allow route,ask,reply` narrows what it exposes, and `--token` sets the shared
+secret: a token is mandatory whenever the daemon listens on a non-loopback
+address, and the check happens before the bind.
+
 ## Commands
 
-- `lllayer` - interactive session REPL
+- `lllayer` - interactive session REPL, and with `--daemon` a resident listener
 - `lingologos-orchestrator` - batch orchestration
 
 ## License

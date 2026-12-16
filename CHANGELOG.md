@@ -2,6 +2,62 @@
 
 All user-visible changes of this project are documented in this file.
 
+## 0.4.0 — 2026-12-16
+
+- **Daemon mode: `lllayer` answers a web service over a socket.** `--serve`
+  gives the orchestrator a resident process per node speaking JSON lines over
+  standard streams, and a web service cannot sit on the other end of a pipe.
+  `lllayer --daemon` binds a socket (loopback by default, `127.0.0.1:8765`)
+  and stays up, answering every connected client through the same router, the
+  same gateway and the same honest refusals the REPL uses. It is a shell
+  around the router and never a second router: the new
+  `lingologos_orchestrator.lllayer_daemon` module holds the listener and
+  nothing else.
+- **A client-first line protocol of its own.** The daemon speaks
+  `lllayer-daemon-v1` and never touches the resident `--serve` protocol, whose
+  bytes stay as they were. The client opens the session with a handshake
+  naming the protocol version, the daemon answers with a hello carrying the
+  protocol, the capabilities, the token state, the declared topology and the
+  gateway kind, and it says nothing before that first line, so a port scan
+  that only connects learns nothing. Every later line is one request (`route`,
+  `ask`, `reply`, `ping`, `bye`, `shutdown`) answered by one response line; a
+  malformed line comes back as an error line and the connection stays usable,
+  because a confused client is not a hostile one, while a client naming another
+  protocol gets one honest error and is dropped.
+- **Capabilities decided at start-up, never from inside a session.** `route` is
+  always served; `ask` and `reply` are exposed unless `--allow` narrows them to
+  a named list, and a request for a capability the daemon does not expose comes
+  back as an honest error naming `--allow`. An unknown name in `--allow` is
+  refused at start-up by name, so a typo never silently narrows the session;
+  one topology is loaded once per daemon process and a topology that does not
+  load is a start-up error rather than a per-request one.
+- **Two independent closures for a daemon on the network.** A token set with
+  `--token` is required in the handshake whenever the daemon listens on a
+  non-loopback address, and the check happens before the bind: anything the
+  daemon cannot prove local, `0.0.0.0` and hostnames included, counts as
+  network facing and demands the token, compared in constant time. Requests
+  are served one at a time in a single selector thread, so the reused Z3
+  solver is never observed by two clients at once, idle connections are swept
+  after 300 seconds, and a request line is capped at 1 MiB so a client that
+  never sends a newline cannot grow the buffer without bound.
+- **The flags and the start-up contract.** `--daemon` owns the whole process
+  and cannot combine with `--data`, `--data-file`, `--route`, `--show-topology`,
+  `--serve`, `--interactive` or `--one-shot`, while `--listen HOST:PORT` (port 0
+  picks an ephemeral port, IPv6 literals travel in brackets), `--token` and
+  `--allow` require it; every conflict is a clean message and exit code 2. When
+  the bind succeeds the daemon emits one `listening` JSON line on stdout with
+  the real address, the capabilities and the token state, so a script can read
+  an ephemeral port while a person still sees the announcement on stderr.
+- **No new dependency.** The listener is standard library only (`socket`,
+  `selectors`, `hmac`, `ipaddress`, `json`), so the dependency set of the
+  package is the one 0.3.0 shipped. `tests/test_lllayer_daemon.py` (16 tests)
+  locks the parse rules, the session with and without a topology, and the
+  listener driven end to end over real sockets by real spawned daemons.
+
+No breaking change in this release: every previous behaviour, including the
+resident `--serve` protocol and the scripted and orchestrated launches, is
+byte for byte what it was.
+
 ## 0.3.0 — 2026-12-14
 
 - **The package manager of the hub (`/pkg`).** The interactive session can
