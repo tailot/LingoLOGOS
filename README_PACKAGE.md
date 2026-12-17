@@ -11,7 +11,21 @@ part of the installed package.
 pip install lingologos
 ```
 
-Optional extra: `pip install "lingologos[publish]"` for publishing assets
+That is the whole install for the REPL, the daemon, the tokenizer and the
+formal Z3 verifier, and it decodes a sentence with the built-in alphabet of
+the node.
+
+Decoding with a learned model needs the neural engine, which is an extra
+because its runtime is large:
+
+```bash
+pip install "lingologos[engine]"
+```
+
+Ask for a dataset grammar without it and the session says so and names this
+command, instead of raising a bare import error.
+
+Another extra: `pip install "lingologos[publish]"` for publishing assets
 to a hub.
 
 ## Quick start

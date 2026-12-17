@@ -21,9 +21,11 @@ the derivations, through an abstract certificate per non-terminal, and produces 
 counterexample (string + derivation tree) when the inclusion does not hold.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from itertools import product
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 import z3
 
@@ -32,7 +34,10 @@ try:  # Lark is needed only by checks 1 and 3 (Earley variant)
 except Exception:  # pragma: no cover
     lark = None  # type: ignore
 
-from .grammar import PCFGrammar
+if TYPE_CHECKING:
+    # Annotation only. The formal checks below run on any object that exposes the
+    # grammar interface, so verifying a grammar must not pull in the neural engine.
+    from .grammar import PCFGrammar
 
 # Effect of every terminal on the counters: (round delta, square delta)
 BRACKET_EFFECT: Dict[str, Tuple[int, int]] = {

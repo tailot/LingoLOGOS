@@ -455,12 +455,10 @@ separates executed from declared claim by claim.
 ### 2.1 System Requirements and Dependencies
 - Python 3.10+ (tested up to Python 3.12).
 - Core packages:
-  - `torch >= 2.0.0`
   - `z3-solver >= 5.0.0`
   - `lark >= 1.2.0`
   - `pyyaml >= 6.0`
   - `numpy >= 1.24.0`
-  - `safetensors >= 0.4.0` - release format of the pure-model weights, section 1.8
   - `httpx >= 0.24.0` - client of the federated HTTP transport of section 5.5, used only when a node
     declares `"transport": "http"`
   - `pytest >= 8.0.0`
@@ -468,6 +466,31 @@ separates executed from declared claim by claim.
     `tests/test_workbench_isolation.py`. `tomllib` is standard library from 3.11 on, and the declared
     floor of this project is 3.10, so on that interpreter the gate imports `tomli` instead; on 3.11 and
     newer the marker resolves away and nothing is installed
+- The neural engine, installed with `pip install -e ".[engine]"`:
+  - `torch >= 2.0.0` - the runtime the parser, the trainer and the decoder are written against
+  - `safetensors >= 0.4.0` - release format of the pure-model weights, section 1.8
+
+  It is an extra because it is heavy and because most of the surface does not need it: the CLI,
+  the daemon, the tokenizer and the formal verifier import none of it. Three moves make that true
+  rather than aspirational. `neuro_symbolic/grammar.py` imports torch inside
+  `PCFGrammar.from_model()`, the one method that reads a model's parameters, so a grammar built
+  from JSON or YAML costs nothing; `neuro_symbolic/__init__.py` resolves its public names through
+  a module level `__getattr__` (PEP 562) instead of re-exporting them eagerly, so
+  `import neuro_symbolic` pulls in no submodule until a name is read; and `verification.py` names
+  `PCFGrammar` only in an annotation, which `from __future__ import annotations` makes lazy.
+
+  The consequence worth stating on its own: the formal Z3 verification runs without the engine,
+  so a reader can prove a grammar sound without downloading a neural runtime.
+
+  The one path that does need it is the dataset grammar, which decodes with learned weights. It
+  checks for the engine before importing any neural module and raises `TextRoutingError` naming
+  `pip install "lingologos[engine]"`, so a missing engine reads as a remedy rather than as a
+  crash. The generic grammar, the default when nothing more specific is asked for, decodes with
+  the built-in alphabet of the node and never touches torch.
+
+  `tests/test_engine_optional.py` pins the contract from the syntax trees, and the job
+  `test-light` of `.github/workflows/ci.yml` installs the base package alone and runs the suite
+  that must pass without the engine.
 - The federated Git transport of section 5.5 shells out to `git`, an external program that must be on
   the `PATH` for a node declaring `"transport": "git"`; no other Python package is involved.
 - Optional, used only when publishing: `huggingface_hub >= 0.23.0`, installed with
@@ -484,8 +507,9 @@ separates executed from declared claim by claim.
 
 Installation:
 ```bash
-pip install -r requirements.txt
-pip install -e .
+pip install -r requirements.txt   # dev + publish + engine, the full checkout
+pip install -e .                  # the package alone: CLI, daemon, tokenizer, Z3 verifier
+pip install -e ".[engine]"        # the neural decoding runtime, only when weights are decoded
 ```
 
 ### 2.2 Running Training and Synthesis Pipeline

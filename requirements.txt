@@ -1,8 +1,11 @@
 # One source for the pins: pyproject.toml. This file installs the project itself
-# with the dev and publish extras. Recorded here for the reader of this file:
-# the dev extra carries tomli>=2.0.0; python_version < "3.11", so only the 3.10
-# interpreter installs it (tomllib is standard library from 3.11 on).
--e .[dev,publish]
+# with the dev, publish and engine extras. Recorded here for the reader of this
+# file: the dev extra carries tomli>=2.0.0; python_version < "3.11", so only the
+# 3.10 interpreter installs it (tomllib is standard library from 3.11 on).
+# The engine extra carries torch and safetensors, the neural decoding runtime:
+# a checkout needs it to train or to decode with a learned model, while a plain
+# "pip install lingologos" does not pull it.
+-e .[dev,publish,engine]
 
 # The desktop workbench is not distributed: pyproject.toml excludes the gui
 # package from the built distribution, and it has no console script. It runs

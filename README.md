@@ -415,8 +415,9 @@ The ASIC track of section 11 needs nothing beyond CPython and pytest for generat
 
 Install dependencies:
 ```bash
-pip install -r requirements.txt
-pip install -e .
+pip install -r requirements.txt          # dev + publish + engine, one line per extra
+pip install -e .                         # the package alone
+pip install -e ".[engine]"               # torch and safetensors, the neural decoding runtime
 pip install -e ".[publish]"   # only needed to upload a release, adds huggingface_hub
 pip install PyQt6 PyYAML      # only needed to run the desktop workbench of section 8 from this checkout
 ```
@@ -426,6 +427,14 @@ commands of the following sections run under their bare names. Without an instal
 commands run as `PYTHONPATH=src python3 -m lingologos_orchestrator.lllayer` and
 `PYTHONPATH=src python3 -m lingologos_orchestrator.cli`; `lllayer --help` prints ready-to-run
 examples of every mode.
+
+The base install carries the CLI, the daemon, the tokenizer and the formal Z3 verifier, and it
+decodes a sentence with the built-in alphabet of the node. Decoding with a learned model needs
+the neural engine, which is the `engine` extra: torch is several hundred megabytes, and a
+program that only reads a grammar or proves one sound has no reason to download a runtime. Ask
+for a dataset grammar without the extra and the command names `pip install "lingologos[engine]"`
+instead of raising a bare import error. The job `test-light` of `.github/workflows/ci.yml`
+installs the base package alone and runs the suite that must pass without the engine.
 
 ### End-to-End Synthesis and Artifact Export
 To train the parser on Dyck-2, compute metrics, export grammar artifacts, and run formal verification:

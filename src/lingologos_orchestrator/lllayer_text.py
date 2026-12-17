@@ -587,10 +587,31 @@ def resolve_model_package(path: Path) -> Path:
     )
 
 
+def _import_engine() -> Any:
+    """Return torch, or raise the error that names the extra that provides it.
+
+    The neural engine is an optional install, and every path that reaches this
+    point decodes with a learned model. The check therefore belongs before any
+    neural import: otherwise the first one to run raises a bare
+    ModuleNotFoundError and the reader learns nothing about the fix.
+    """
+    try:
+        import torch
+    except ImportError as error:  # pragma: no cover - depends on the host
+        raise TextRoutingError(
+            "the dataset grammar decodes with the neural engine, which is not "
+            'installed: run pip install "lingologos[engine]" to add it'
+        ) from error
+    return torch
+
+
 class DatasetGrammarRouter:
     """Decode a sentence into a bracket tree with the weights and mask of a package."""
 
     def __init__(self, package: Path, device: Optional[str] = None):
+        # First, so the message below is the one the caller sees.
+        self.torch = _import_engine()
+
         from neuro_symbolic.masking import AlgebraMask, TokenStreamMask
         from neuro_symbolic.tokenizer import Tokenizer
 
@@ -602,18 +623,12 @@ class DatasetGrammarRouter:
         self.token_mask = TokenStreamMask(AlgebraMask.from_spec(spec["algebra"]), self.tokenizer)
         self.weights: Optional[Any] = None
         self.weights_name: str = ""
-        self.torch = None
         self.device = device or "cpu"
         self._load_weights(folder)
 
     def _load_weights(self, folder: Path) -> None:
         safetensors = folder / "model.safetensors"
         torch_file = folder / "model.pt"
-        try:
-            import torch
-        except ImportError as error:  # pragma: no cover - depends on the host
-            raise TextRoutingError("the dataset grammar needs the torch package") from error
-        self.torch = torch
         if safetensors.is_file():
             from neuro_symbolic.model import load_model_safetensors
 

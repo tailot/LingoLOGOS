@@ -2,6 +2,48 @@
 
 All user-visible changes of this project are documented in this file.
 
+## 0.5.0 — 2026-12-17
+
+- **The neural engine became an optional extra.** `torch` and `safetensors`
+  left the base dependencies for a new `engine` extra, so
+  `pip install "lingologos[engine]"` is now the step that adds the neural
+  decoding runtime instead of something the base install drags in. A base
+  install drops from several hundred megabytes to a few tens, and the CLI, the
+  daemon, the tokenizer and the formal verifier all keep working without it.
+- **Importing the package now costs nothing.** `neuro_symbolic/__init__.py`
+  resolves its public names through a module level `__getattr__` (PEP 562)
+  rather than re-exporting them eagerly, so `import neuro_symbolic` pulls in no
+  submodule until a name is actually read. The 58 exported names and their
+  spelling are byte-identical; what changed is when the interpreter reaches
+  for them.
+- **A grammar no longer needs a neural runtime to be read.** `grammar.py`
+  imports `torch` inside `PCFGrammar.from_model()`, the one method that reads a
+  model's parameters, and names the type of its argument through `TYPE_CHECKING`
+  instead. A grammar built from JSON or YAML never imports the engine, which is
+  how every grammar in this repository is built.
+- **Formal verification runs without the engine.** `verification.py` named
+  `PCFGrammar` only in an annotation, and an annotation is not a runtime
+  dependency once `from __future__ import annotations` is in place. The Z3
+  soundness proofs are now reachable on a host that has never seen a neural
+  runtime, which is the part worth stating: a grammar can be proved sound
+  without downloading a model framework.
+- **A missing engine reads as a remedy.** The dataset grammar decodes with
+  learned weights, and a host without `torch` used to get a bare
+  `ModuleNotFoundError: No module named 'torch'`, which names a package and
+  suggests nothing. `DatasetGrammarRouter` now checks before importing any
+  neural module and raises `TextRoutingError` naming
+  `pip install "lingologos[engine]"`. The generic grammar, the default when
+  nothing more specific is asked for, decodes with the built-in alphabet and is
+  unaffected.
+- **The contract is pinned, not promised.** `tests/test_engine_optional.py`
+  reads the syntax trees to assert that `neuro_symbolic/__init__.py` re-exports
+  nothing eagerly and that `grammar.py` and `verification.py` import no engine
+  at module level, and asserts the honest error by behaviour. The new
+  `test-light` job of `.github/workflows/ci.yml` installs the base package
+  alone, fails if `torch` is importable, and runs the suite that must pass
+  without it; the existing `test` job keeps the engine and runs everything,
+  including the synthesis gate.
+
 ## 0.4.0 — 2026-12-16
 
 - **Daemon mode: `lllayer` answers a web service over a socket.** `--serve`

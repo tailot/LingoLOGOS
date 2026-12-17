@@ -67,12 +67,15 @@ jobs:
       - name: Install the project, the extras and the workbench toolkit
         # The CPU wheel index comes first so the runner never downloads the CUDA
         # wheels of torch: the engine, the tests and the synthesis gate are CPU only.
+        # The engine extra carries torch and safetensors, so it is named here: this
+        # job trains, synthesizes and decodes with a learned model. The job below
+        # installs without it and proves the light path still stands on its own.
         # The workbench is not distributed, so its toolkit is no longer an extra:
         # the tests build real Qt widgets from this checkout, so PyQt6 is installed
         # here by hand, exactly as requirements.txt documents.
         run: |
           python -m pip install --upgrade pip
-          pip install --extra-index-url https://download.pytorch.org/whl/cpu -e ".[dev,publish]"
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu -e ".[dev,publish,engine]"
           pip install PyQt6
 
       - name: Run test suite with pytest
@@ -90,3 +93,64 @@ jobs:
           python src/neuro_symbolic/synthesize.py | tee synthesis.log
           grep -q "G2 corpus coverage: 100.00% (target 100%)" synthesis.log
           grep -q "UNSAT" synthesis.log
+
+  test-light:
+    name: Test without the engine (Python ${{ matrix.python-version }})
+    # The engine extra is deliberately NOT installed here. This job states the
+    # contract that makes the extra safe to add: the base install is useful on
+    # its own. The CLI, the daemon, the tokenizer and the formal Z3 verifier all
+    # run, the generic grammar decodes, and the one path that decodes with a
+    # learned model names the extra instead of raising a bare import error. It
+    # also fails if torch ever creeps back into the base dependencies.
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: "pip"
+          cache-dependency-path: pyproject.toml
+
+      - name: Install the project without the engine
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: The engine really is absent
+        run: |
+          python - <<'PY'
+          import importlib.util
+          import sys
+
+          if importlib.util.find_spec("torch") is not None:
+              sys.exit("torch is importable: the base dependencies grew the engine back")
+          print("engine absent, as intended")
+          PY
+
+      - name: Run the suite that must pass without the engine
+        # The workbench and the synthesis are absent from this list on purpose:
+        # the first needs Qt, the second trains a model, and both belong to the
+        # job above where the engine is installed.
+        run: |
+          pytest -q \
+            tests/test_engine_optional.py \
+            tests/test_lllayer_daemon.py \
+            tests/test_lllayer_repl.py \
+            tests/test_lllayer_text_routing.py \
+            tests/test_lllayer_node.py \
+            tests/test_lllayer_masker.py \
+            tests/test_gateway_bridge.py \
+            tests/test_topology_router.py \
+            tests/test_orchestrator.py \
+            tests/test_pkg_manager.py \
+            tests/test_workbench_isolation.py \
+            tests/test_tokenizer.py \
+            tests/test_reference.py \
+            tests/test_verification.py

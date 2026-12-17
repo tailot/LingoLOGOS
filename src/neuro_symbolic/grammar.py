@@ -1,9 +1,15 @@
+from __future__ import annotations
+
 import json
 import yaml
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Tuple, Dict, Any, Optional
-import torch
+from typing import TYPE_CHECKING, List, Tuple, Dict, Any, Optional
+
+if TYPE_CHECKING:
+    # The neural engine is an optional extra: the grammar data structures below are
+    # plain Python and must stay importable without torch installed.
+    import torch.nn as nn
 
 
 @dataclass
@@ -67,7 +73,7 @@ class PCFGrammar:
     @classmethod
     def from_model(
         cls,
-        parser_model: torch.nn.Module,
+        parser_model: nn.Module,
         nt_labels: List[str],
         vocab_labels: List[str],
         start_symbol: str = "S",
@@ -83,6 +89,10 @@ class PCFGrammar:
         cutting the tails of the distribution removes mass. The original model
         probability is preserved in ProductionRule.raw_probability.
         """
+        # Imported here and not at module level: the neural engine is an optional
+        # extra, and a grammar read from JSON or YAML never needs it.
+        import torch
+
         grammar = cls(
             non_terminals=nt_labels,
             terminals=vocab_labels,
