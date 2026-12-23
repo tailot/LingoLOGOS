@@ -2,28 +2,6 @@
 
 Integrated neuro-symbolic architecture designed for differentiable grammar induction and rule synthesis from unstructured data streams. The engine combines continuous representations learned via neural networks with the formal constraints of Probabilistic Context-Free Grammars (**PCFG**) in Chomsky Normal Form (**CNF**).
 
-Published resources of this project, with what they are:
-
-| Link | Type | Category |
-| :--- | :--- | :--- |
-| https://huggingface.co/datasets/tailot/lingologos-math | Topology | math |
-| https://huggingface.co/datasets/tailot/lingologos-geometry | Topology | geometry |
-| https://huggingface.co/datasets/tailot/lingologos-physics | Topology | physics |
-| https://huggingface.co/datasets/tailot/lingologos-struc | Topology | struc |
-| https://huggingface.co/datasets/tailot/lingologos-life | Topology | productivity |
-| https://huggingface.co/datasets/tailot/lingologos-music | Topology | music |
-| https://huggingface.co/datasets/tailot/lingologos-3d2d | Topology | computer vision |
-| https://huggingface.co/datasets/tailot/lingologos-refinge | Topology | languages |
-| https://huggingface.co/datasets/tailot/lingologos-codex | Topology | software-engineering |
-| https://huggingface.co/datasets/tailot/math-stratum | Topology | stratum |
-| https://huggingface.co/datasets/tailot/geometry-stratum | Topology | stratum |
-| https://huggingface.co/datasets/tailot/physics-stratum | Topology | stratum |
-| https://huggingface.co/datasets/tailot/struc-stratum | Topology | stratum |
-| https://huggingface.co/datasets/tailot/3d2d-stratum | Topology | stratum |
-| https://huggingface.co/datasets/tailot/codex-python | Topology | programming |
-| https://huggingface.co/datasets/tailot/lingologos-genesis | Projection layer | math,geometry,physics,struc |
-| https://huggingface.co/datasets/tailot/lingologos-thinkingpython | Projection layer | python |
-
 ---
 
 ## 1. System Architecture
