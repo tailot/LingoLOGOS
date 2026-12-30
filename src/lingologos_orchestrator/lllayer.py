@@ -45,6 +45,11 @@ from .node_reply import (
 SERVE_PROTOCOL_VERSION = "lllayer-serve-v1"
 SERVE_FLAG = "--serve"
 
+#: The subcommands that own the whole process before the node flags are parsed:
+#: they are about dataset bundles, not about a node session, so they never see
+#: the node id, the node dir or the topology registers.
+SCAFFOLD_COMMANDS = ("new", "verify")
+
 
 def discover_board_topology(
     hardware_node_id: int,
@@ -335,6 +340,11 @@ def serve_turn_mode(
 
 
 def main() -> int:
+    # The scaffold commands come first: "lllayer new" and "lllayer verify" work
+    # on bundle folders and must not be parsed as node flags.
+    if len(sys.argv) > 1 and sys.argv[1] in SCAFFOLD_COMMANDS:
+        from .lllayer_scaffold import scaffold_main
+        return scaffold_main(sys.argv[1:])
     parser = argparse.ArgumentParser(
         description="LingoLOGOS CLI Process Wrapper (lllayer) for isolated node execution.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -357,6 +367,10 @@ def main() -> int:
             "\n"
             "  # daemon mode: a resident listener for web services (loopback by default)\n"
             "  lllayer --daemon --listen 127.0.0.1:8765\n"
+            "\n"
+            "  # dataset bundles: create one ready to populate, then check it\n"
+            "  lllayer new my_dataset\n"
+            "  lllayer verify datasets/my_dataset\n"
         ),
     )
     parser.add_argument("--node-id", default=None, help="Arbitrary node identifier (required in turn mode; text queries default to \"query\").")

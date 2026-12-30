@@ -2,6 +2,22 @@
 
 All user-visible changes of this project are documented in this file.
 
+## Unreleased
+
+- **`lllayer new` and `lllayer verify`.** A dataset bundle can now be created
+  from the command line: `lllayer new NAME` writes a bundle under
+  `datasets/NAME` that already works and is ready to populate — topology, the
+  gateway capability contract of section 10, adapter tool, a sample corpus
+  written by the generator and its own conformance tests. The default is the
+  single-domain engine shape of the reference bundles; `--kind gateway` builds
+  the three-instance `intake` -> `solver` -> `arbiter` pipeline instead.
+  `lllayer verify FOLDER` checks any bundle against the real contract through
+  the gateway bridge itself: layout, manifest, ASCII and parse of every source,
+  topology schema, discovery by capability, the verdict shape of section 10.5,
+  the golden equivalence between the in-process and the subprocess verdict, and
+  the pipeline outcome. Section 10.10 of `doc/TECHNICAL_DOCUMENTATION.md`
+  states the generated contract and the checks.
+
 ## 0.5.0 — 2026-12-17
 
 - **The neural engine became an optional extra.** `torch` and `safetensors`

@@ -919,6 +919,22 @@ Section 7.8 of `doc/TECHNICAL_DOCUMENTATION.md` states the invariants and the
 measured commands, section 7.10 states the gateway bridge: its capability contract, its shape guard
 and its honest fallback, and section 7.11 states the default gateway.
 
+A dataset bundle starts as a folder, not as a repository: `lllayer new` creates one that already
+passes `lllayer verify` — topology, gateway capability contract, adapter tool, a two-entry sample
+corpus written by the generator, and its own conformance tests. `--kind gateway` builds the
+three-instance shape (`intake` -> `solver` -> `arbiter`) instead of the single-instance one; the
+default is the single-domain engine shape of the reference bundles. Populate
+`problems/corpus.jsonl`, re-run the check, and the bundle answers its corpus through the REPL `/ask`:
+
+```bash
+lllayer new my_dataset                 # creates datasets/my_dataset, ready to populate
+lllayer verify datasets/my_dataset     # layout, house, schema, discovery, shape, equivalence, pipeline
+lllayer --topology-config datasets/my_dataset/topology.json
+> /ask hello
+```
+
+Section 10.10 of `doc/TECHNICAL_DOCUMENTATION.md` states the generated contract and the checks.
+
 A published package is fetched from the session and used from the first ask. The journey of a fresh
 home, one install, one answer — the engine package answers through the session:
 
