@@ -2,7 +2,7 @@
 
 All user-visible changes of this project are documented in this file.
 
-## Unreleased
+## 0.6.0 — 2027-01-01
 
 - **`lllayer new` and `lllayer verify`.** A dataset bundle can now be created
   from the command line: `lllayer new NAME` writes a bundle under
