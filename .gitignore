@@ -62,3 +62,9 @@ export_artifacts/
 *.lef
 *.def
 
+# Evaluation and ablation run outputs: probe reports, corpus coverage tables
+# and ablation backups written by experiment sessions at the repository root.
+# They are evidence of past runs, not sources, so they stay out of the index.
+p9*.txt
+ablation_*.json
+
